@@ -1,0 +1,9 @@
+# Eseguibili compilati: se servono, vanno nelle Releases di GitHub
+build/
+
+# Versioni precedenti: restano sul PC, da qui in avanti la storia la tiene git
+archivio_versioni/
+
+# File generati da Python
+__pycache__/
+*.pyc

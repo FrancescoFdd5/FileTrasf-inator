@@ -1,0 +1,395 @@
+
+FileTrasf-inator v5.3.1 - by Console di Spilamberto
+===================================================
+
+Note di progetto: eseguire dai sorgenti, lanciare i test, compilare
+l'eseguibile, passare a una versione nuova.
+
+COME SI USA il programma non sta qui: sta in GUIDA.txt, che e' anche quello
+che il pulsante "Info" mostra a video. La guida viene inclusa dentro
+l'eseguibile perche' chi lo riceve ha in mano solo quel file e non questa
+cartella. Per lo stesso motivo in GUIDA.txt non si parla di Python, di test
+o di compilazione: sono cose che il destinatario dell'exe non ha.
+
+Strumento GUI per upload e download di file (firmware, configurazioni, ecc.)
+verso dispositivi di rete via SCP / SSH, su singolo apparato o su una coda
+di apparati.
+
+
+REQUISITI (solo per eseguire dai sorgenti)
+------------------------------------------
+
+1. Python 3.10 o superiore
+   Download: https://www.python.org/downloads/
+   IMPORTANTE: durante l'installazione spuntare "Add python.exe to PATH"
+
+   Attenzione: se digitando "python" si apre il Microsoft Store, Python NON
+   e' installato - quello e' solo un collegamento segnaposto di Windows.
+
+2. Librerie Python (installate automaticamente dal .bat):
+   - netmiko
+   - scp
+   - paramiko
+
+   Installazione manuale se necessario:
+       python -m pip install netmiko==4.7.0 scp==0.15.0 paramiko==4.0.0
+
+   Le versioni sono quelle con cui passano i test. FileTrasf-inator.bat le
+   installa solo dove le librerie mancano: chi le ha gia', anche diverse,
+   se le tiene. Crea-build.bat stampa quelle che finiscono nell'exe.
+
+Chi usa l'eseguibile prodotto da Crea-build.bat non ha bisogno di nulla:
+ne' Python ne' librerie.
+
+
+AVVIO DAI SORGENTI
+------------------
+
+Doppio click su FileTrasf-inator.bat
+
+Oppure da PowerShell:
+    python FileTrasf-inator.py
+
+
+FILE CHE FINISCONO DENTRO L'ESEGUIBILE
+--------------------------------------
+
+    GUIDA.txt    guida d'uso, mostrata dal pulsante "Info"
+    scp.ico      icona dell'exe e di tutte le finestre
+
+Il programma li cerca con resource_path(), che da sorgente guarda accanto al
+.py e nell'eseguibile dentro la cartella temporanea di PyInstaller
+(sys._MEIPASS). Crea-build.bat si ferma se guida o icona mancano: senza guida
+il pulsante Info sarebbe vuoto, senza icona la compilazione fallirebbe con un
+errore poco leggibile.
+
+
+ICONA
+-----
+
+L'icona e' scp.ico, con sette misure in un unico file: 16, 24, 32, 48, 64,
+128, 256 px, a 32 bit con trasparenza. Il vettoriale da cui e' stata
+ricavata sta fuori dal progetto.
+
+Windows pesca dal .ico la misura che gli serve di volta in volta: 16 px nella
+barra del titolo, 32 nella barra delle applicazioni, 256 nell'anteprima di
+Esplora risorse. Un .ico con una sola misura viene ridimensionato a forza e
+si vede.
+
+Rifacendo un'icona, il .ico va rigenerato con tutte e sette le misure e
+rimesso qui con lo stesso nome: la conversione non fa parte della build.
+
+
+AVANZAMENTO SULL'ICONA
+----------------------
+
+BarraApplicazioni disegna l'avanzamento sul pulsante nella barra delle
+applicazioni passando da ITaskbarList3 via ctypes: nessuna libreria in piu'
+da imbarcare nell'eseguibile. Due dettagli non ovvi, se un giorno smettesse
+di funzionare:
+
+  - l'handle giusto NON e' quello di root.winfo_id(), che e' la finestra
+    interna di Tk; il pulsante appartiene alla finestra radice, a cui si
+    risale con GetAncestor(hwnd, GA_ROOT)
+  - i metodi si raggiungono per posizione nella tabella virtuale COM:
+    spostare quegli indici significa chiamare un altro metodo
+
+Tutte le chiamate partono dal main thread, come per i widget Tk. Ogni errore
+viene ingoiato e la funzione si spegne: e' un di piu' visivo e non deve mai
+far fallire un trasferimento.
+
+
+VERIFICA DEL CHECKSUM
+---------------------
+
+Facoltativa e spenta di suo. L'hash lo fornisce l'operatore incollandolo nel
+campo apposito: e' quello che il vendor pubblica accanto al file. A
+trasferimento riuscito si confronta con il file arrivato a destinazione:
+
+  - in upload lo passa all'apparato, che rifa' il conto su quello che ha
+    davvero a bordo (DeviceSession.verifica)
+  - in download lo calcola il programma sulla copia salvata sul PC
+    (verifica_locale). Fino alla 5.2.5 lo si chiedeva all'apparato anche in
+    download, cioe' si confermava la sorgente e non la copia che si sarebbe
+    usata; per questo in download la spunta va bene su ogni piattaforma, e
+    _validate_verify_fields riceve l'operazione
+
+Sei cose non ovvie, se un giorno andasse messa mano:
+
+  - spunta, algoritmo e hash si rileggono all'Avvia (App._ctx_trasferimento),
+    insieme a buffer e timeout. Il Ctx della sessione viene scattato al test
+    connessione, e la spunta di solito si mette dopo: fino alla 5.2.4 finiva
+    in un Ctx che non la conteneva, e il trasferimento chiudeva "Completato"
+    senza nessun controllo fatto. Host, credenziali e piattaforma invece
+    restano quelli del test, perche' cambiarli obbliga a rifarlo.
+
+  - la verifica va DOPO la chiusura del canale SCP, mai insieme. Le due
+    sessioni non stanno mai aperte contemporaneamente (vedi il commento in
+    cima al sorgente): sugli apparati a sessione singola la seconda verrebbe
+    rifiutata. In coda il worker SCP viene chiuso a mano prima di riaprire la
+    CLI; in modalita' singola la verifica sta dopo _restore_session, che la
+    sessione l'ha gia' riaperta per conto suo.
+
+  - l'esito lo decide l'hash trovato nella risposta, non la parola
+    "Verified". Cosi' lo stesso codice legge il "Verified (flash:x) = ..." di
+    IOS, il "Computed signature = ..." di quando non torna, l'hash nudo di
+    NX-OS e l'output di md5sum. Attenzione a "Submitted signature": e' l'hash
+    che gli abbiamo mandato noi, e prenderlo per buono vorrebbe dire
+    confrontarlo con se stesso, cioe' rispondere sempre di si'. Per lo stesso
+    motivo, dove il comando contiene l'hash (verify di IOS e ASA) vale solo
+    una riga con "Verified" o "Computed": un hash da solo puo' essere l'eco
+    del comando col prompt davanti o spezzata a capo, che non comincia piu'
+    col comando e sfuggirebbe al filtro sull'eco.
+
+  - esito None vuol dire "non lo so", non "va bene". Comando non supportato,
+    algoritmo sconosciuto, risposta inattesa: il programma lo dichiara e
+    stampa la risposta grezza. In coda la riga diventa ATTENZIONE, gialla:
+    il file e' passato davvero, ma nessuno ha confermato che sia quello
+    giusto. Fino alla 5.2.5 restava OK e verde, e chi guardava solo i
+    colori lo prendeva per verificato. In modalita' singola la riga di stato
+    comincia con ⚠ e il pulsante nella barra delle applicazioni e' giallo.
+
+  - la chiave "verify" in DEVICE_COMMANDS e' valorizzata solo dove la
+    sintassi e' certa: IOS/IOS-XE, NX-OS, ASA e Linux. E' un comando di sola
+    lettura e non cambia niente sull'apparato, ma vale la stessa regola dei
+    comandi di configurazione — mandarne uno sbagliato non fa danni, fa
+    credere di aver verificato.
+
+  - l'hash incollato si controlla PRIMA di partire (_validate_verify_fields,
+    chiamato da tutti e due i validatori). Un hash sbagliato scoperto a
+    upload finito verrebbe letto come "file corrotto" e si rifarebbe tutto
+    per niente. normalizza_hash toglie spazi e a capo e porta in minuscolo,
+    perche' l'hash arriva da un copia-incolla, ma oltre a quello non indovina
+    niente: quello che non e' un hash viene respinto con il motivo scritto.
+
+Spunta, algoritmo e hash stanno su tre variabili sole, condivise dalle due
+schede: il file da caricare e' uno e l'hash che gli sta accanto pure, che lo
+si mandi a un apparato o a venti. I widget invece sono doppi, uno per scheda,
+legati alle stesse variabili — quello che si scrive di la' si legge di qua
+senza una riga di codice che li tenga allineati.
+
+
+SESSIONI CLI
+------------
+
+Ogni SSH aperta dal programma la chiude il programma, anche quando qualcosa
+va storto: sugli apparati a sessione singola (C1000) una SSH lasciata appesa
+occupa l'unica vty fino al suo timeout, e il tentativo dopo fallisce per un
+motivo che non c'entra. In pratica:
+
+  - DeviceSession.connect chiude la SSH se l'enable fallisce: chi chiama non
+    riceve l'oggetto e non potrebbe farlo lui
+  - restore_config chiude la SSH di ogni tentativo, riuscito o no
+  - un test connessione fallito DOPO aver aperto la sessione (AAA, listing)
+    la chiude e toglie quello che aveva applicato: "Disconnetti" e' spento e
+    l'operatore non avrebbe modo di farlo
+  - _teardown_session gira sotto un lock: la chiedono thread diversi (cambio
+    di un parametro, nuovo test, uscita) e due chiusure insieme manderebbero
+    due volte gli stessi comandi di ripristino
+  - in modalita' singola la CLI viene riaperta a fine trasferimento solo se
+    era stata chiusa per far posto all'SCP: un "no" alla domanda sullo
+    spazio la lascia com'era, e aprirne una seconda sopra fallirebbe
+  - all'uscita con un'operazione in corso, _close_thread aspetta (al massimo
+    60 s) che il thread del trasferimento o della coda finisca, poi
+    ripristina e chiude. In coda e' _process_host, per ogni apparato, a
+    rimettere a posto la configurazione: uccidere il thread col processo
+    la lascerebbe a bordo. Il trasferimento singolo, mentre si esce, non
+    riapre la CLI e scrive nel log il file parziale da togliere a mano.
+  - se dopo il trasferimento la CLI si riapre ma il listing fallisce,
+    _restore_session la richiude: "Disconnetti" sta per spegnersi e
+    nessuno potrebbe farlo
+  - il campo Timeout arriva a netmiko anche come conn_timeout: netmiko 4
+    apre la TCP con quello (10 s di suo), non con timeout. conn_timeout
+    esiste da netmiko 3.2, per quanto ne so: non l'ho provato su una 3.x
+
+
+COMANDI RIFIUTATI DALL'APPARATO
+-------------------------------
+
+send_config_set e send_command non sollevano niente quando l'apparato
+risponde "% Invalid input" o "Authorization failed": restituiscono il testo
+e basta. Fino alla 5.2.5 il programma non lo leggeva, e scriveva "✔ SCP
+server abilitato" o "✔ Configurazione ripristinata" anche quando a bordo
+non era cambiato niente. Ora ogni risposta passa da errore_cli, che cerca il
+motivo del rifiuto e non il solo % (anche le righe di syslog cominciano con
+%):
+
+  - un'abilitazione rifiutata non finisce fra i comandi da ripristinare
+  - un ripristino rifiutato e' un fallimento, e non si riprova: lo
+    rifiuterebbe uguale
+  - una cancellazione rifiutata non e' una cancellazione
+
+Su Linux nomi e percorsi finiscono in una shell: DeviceSession._arg li
+quota con shlex.quote, dove DEVICE_COMMANDS ha "shell": True. Senza, un
+file chiamato "x;reboot" preso dall'elenco diventava un secondo comando.
+
+
+CODA E ANNULLAMENTO
+-------------------
+
+Ogni apparato della coda finisce in uno di tre stati: OK, ATTENZIONE (file
+passato, ma c'e' da controllare: checksum non verificato, ripristino non
+riuscito, conferma finale mancante) o ERRORE. L'icona e' verde solo se sono
+tutti OK, gialla se non ci sono errori, rossa altrimenti.
+
+Il ripristino sta in _process_host, fuori da _trasferisci_host che fa il
+resto: deve girare anche quando il trasferimento fallisce, e il suo esito
+deve poter cambiare la riga. Finche' stava in un finally non poteva, perche'
+un finally non cambia il valore restituito: un ripristino fallito lasciava
+la riga su OK.
+
+"Ferma" in coda e "Annulla" in modalita' singola, premuti prima che il
+worker SCP esista (listing, chiusura della CLI), non trovavano niente da
+fermare e il trasferimento partiva lo stesso. Ora alzano un flag
+(_batch_stop, _annulla) che il thread controlla DOPO aver assegnato
+self.worker: o il pulsante trova il worker, o il thread trova il flag.
+
+Upload: se l'apparato chiude la sessione dopo l'ultimo byte ma prima della
+sua conferma finale, il worker lo tollera (vedi _tolerate_late_eof) e alza
+senza_conferma. Senza verifica del checksum quel trasferimento finisce in
+ATTENZIONE: i byte sono passati, ma che li abbia scritti non lo ha detto
+nessuno.
+
+Download: si scarica in <nome>.part e si rinomina solo a download riuscito,
+cosi' un file con lo stesso nome che c'era gia' sopravvive a un errore. In
+coda la domanda sui file gia' presenti si fa in _validate_batch, prima di
+partire: a coda avviata non potrebbe rispondere nessuno.
+
+Host o credenziali cambiati durante un test o un trasferimento non chiudono
+la sessione sotto i piedi dell'operazione, ma alzano _parametri_cambiati: a
+operazione finita _cambi_durante_operazione invalida il test.
+
+I log su file non vengono mai cancellati dal programma: sono la traccia di
+quello che e' stato fatto agli apparati.
+
+
+TEST
+----
+
+Doppio click su Esegui-test.bat, oppure singolarmente:
+
+    python FileTrasf-inator.py --selftest     funzioni interne
+    python test-logica.py                     logica CLI (sessione simulata)
+    python test-gui.py                        costruzione interfaccia
+    python test-layout.py                     ridimensionamento finestra
+    python test-scp.py                        trasferimento SCP reale su
+                                              server di prova locale
+
+Nessun test richiede un dispositivo di rete.
+
+La verifica del checksum e' coperta da tutti e tre: il selftest legge le
+risposte tipiche degli apparati (compresa quella che confonde l'hash mandato
+con quello calcolato) e controlla la pulizia dell'hash incollato, test-logica
+manda il comando a una sessione finta per ogni piattaforma, test-gui controlla
+che i widget delle due schede restino legati e che senza un hash valido non si
+parta.
+
+Il caso "minimo" di test-layout usa il minimo che dichiara il programma, non
+un numero scritto nel test: aggiungendo una riga alla scheda va alzato il
+minimo in _size_window, e il test continua a controllare quello vero.
+
+Dalla 5.2.5 test-logica controlla anche che le SSH si chiudano a enable o
+ripristino falliti; test-gui che i parametri si rileggano all'Avvia, che la
+spunta della verifica sia rifiutata dove il comando non c'e' e che la
+chiusura aspetti l'operazione in corso; il selftest legge il dir di NX-OS
+(dimensione in prima colonna, cartelle con la barra) e quello di Huawei con
+le migliaia separate dalla virgola.
+
+Dalla 5.3.0 i test arrivano anche dove prima non arrivava nessuno:
+
+  - test-logica fa girare _process_host (un apparato della coda) su un'App
+    finta, con sessione CLI, worker SCP e ripristino sostituiti da
+    controfigure: spazio insufficiente o non riportato, Ferma prima del
+    canale, checksum diverso o non verificato, ripristino fallito, upload
+    interrotto, conferma finale mancante, verifica della copia in download,
+    password mai nel log. Prova download() per intero con un SCPClient finto
+    (interrotto, EOF a file incompleto e completo, file vuoto) e le risposte
+    di rifiuto dell'apparato
+  - test-scp aggiunge il download troncato dal device, quello annullato e il
+    file vuoto, tutti su socket vero
+  - test-gui prova _run_transfer, _restore_session e _verifica_checksum con
+    controfigure: Annulla prima del canale, file incompleto segnalato,
+    sessione chiusa se il listing fallisce, esito sulla riga di stato,
+    parametri cambiati durante il trasferimento, domanda sui file in coda,
+    File system obbligatorio
+  - il selftest copre errore_cli, altro_filesystem, nome_in_coda, i nomi
+    riservati di Windows e l'eco del verify col prompt davanti
+
+Prima di scriverli e' stata fatta la prova al contrario: lanciati sul
+sorgente della 5.2.5 (archivio_versioni\v5.2.5) falliscono tutti, ognuno sul
+difetto che deve coprire. Poi, sul sorgente nuovo, diciotto controprove: lo
+stesso sorgente guastato apposta in un punto alla volta, e ogni volta almeno
+un test se ne accorge.
+
+Oltre alla logica, i test coprono anche i file distribuiti: che GUIDA.txt sia
+leggibile e riporti la versione corrente, che non parli di sorgenti o
+compilazione, che scp.ico abbia la firma giusta (selftest) e che Tk lo
+accetti (test-gui). Se GUIDA.txt non si legge, test-gui si ferma subito invece
+di restare appeso al dialogo che _show_guida aprirebbe: provando una copia
+del sorgente in un'altra cartella, guida e icona vanno copiate accanto.
+
+Il numero di versione e' scritto a mano in cinque posti. version.txt e
+__version__ li confrontano i .bat di compilazione, che si fermano se sono
+diversi; GUIDA.txt, LEGGIMI.txt e il titolo di FileTrasf-inator.bat li controlla
+il selftest. Nessuno dei cinque puo' restare indietro in silenzio.
+
+
+CREARE L'ESEGUIBILE
+-------------------
+
+Doppio click su Crea-build.bat. Lo script:
+
+    1. legge il numero di versione da version.txt
+    2. controlla che coincida con __version__ dentro FileTrasf-inator.py e
+       si ferma se i due valori sono diversi
+    3. controlla che ci siano GUIDA.txt e l'icona
+    4. esegue i cinque test e si ferma se uno fallisce
+    5. stampa le versioni di netmiko, scp, paramiko e PyInstaller, cioe'
+       quelle che finiscono dentro l'eseguibile
+    6. compila build\FileTrasf-inator-v<versione>.exe, includendoci dentro
+       guida e icona
+
+In build\ finisce solo l'eseguibile: i file di lavoro di PyInstaller vanno
+in %TEMP% e vengono rimossi a fine compilazione.
+
+Va lanciato dalla cartella principale. Le copie che stanno dentro
+archivio_versioni\ o build\ si rifiutano di partire: compilerebbero
+annidando una cartella build dentro sé stesse.
+
+L'eseguibile e' autonomo e non richiede Python sulla macchina di destinazione.
+
+
+STRUTTURA DELLA CARTELLA
+------------------------
+
+    FileTrasf-inator.py     programma
+    version.txt             numero della versione corrente
+    GUIDA.txt               guida d'uso (finisce dentro l'exe)
+    LEGGIMI.txt             questo file (NON finisce dentro l'exe)
+    scp.ico                 icona (finisce dentro l'exe)
+    FileTrasf-inator.bat    avvio dai sorgenti
+    Esegui-test.bat         test
+    Crea-build.bat          creazione eseguibile
+    test-*.py               test
+    CLAUDE.md               regole di lavoro per chi modifica il codice con
+                            Claude Code (lo legge da solo all'avvio)
+    build\                  eseguibili compilati, uno per versione
+    archivio_versioni\      sorgenti delle versioni precedenti
+
+
+NUOVA VERSIONE
+--------------
+
+Nella cartella principale stanno sempre e solo i sorgenti della versione
+corrente. Passando alla versione successiva:
+
+    1. copiare i file attuali in archivio_versioni\v<numero attuale>\
+    2. aggiornare version.txt E la riga __version__ del sorgente: se i due
+       valori non coincidono la compilazione viene annullata
+    3. aggiornare l'intestazione di GUIDA.txt e di questo file, e il titolo
+       di FileTrasf-inator.bat: li controlla il selftest, quindi dimenticarne uno
+       fa fallire i test invece di passare inosservato
+    4. solo a quel punto applicare le modifiche
+
+L'archivio contiene quindi tutte le versioni tranne quella su cui si sta
+lavorando.

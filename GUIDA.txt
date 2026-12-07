@@ -1,0 +1,396 @@
+
+FileTrasf-inator v5.3.1 - by Console di Spilamberto
+===================================================
+
+Copia file (immagini IOS, configurazioni, licenze) fra il PC e i dispositivi
+di rete, via SCP su SSH. Su un solo apparato o su una lista di apparati in
+coda, uno dopo l'altro.
+
+Il programma e' un unico file .exe: non va installato, non chiede diritti di
+amministratore e non lascia niente sul PC a parte i propri profili e log.
+
+
+COSA SERVE
+----------
+
+  - l'apparato raggiungibile in SSH dal PC (porta 22)
+  - un utente con privilegi sufficienti, di norma privilege 15
+
+Sull'apparato non serve preparare nulla: il programma controlla da solo se il
+server SCP e' attivo e, sulle piattaforme Cisco, propone di attivarlo.
+
+
+LA FINESTRA
+-----------
+
+In alto     Credenziali e parametri, validi per entrambe le schede.
+Al centro   due schede: "Singolo dispositivo" e "Multi-dispositivo".
+In basso    il Log, con quello che il programma sta facendo.
+
+Il divisorio fra schede e log si trascina col mouse per dare piu' spazio
+all'uno o all'altro.
+
+
+CREDENZIALI E PARAMETRI
+-----------------------
+
+Profilo         richiama un set di parametri salvato. Vedi PROFILI.
+
+Username        utente SSH dell'apparato.
+Password        la sua password. Non viene mai salvata su disco.
+
+Enable PW       password di enable, se diversa da quella di login.
+                Lasciandolo vuoto viene usata la password di login.
+
+Device type     che tipo di apparato e', cioe' come il programma deve
+                parlargli. Il pulsante "i" accanto al campo spiega le voci
+                della tendina e rimanda alla lista completa.
+
+File system     dove stanno i file sull'apparato: flash:, bootflash:,
+                disk0:, ... La tendina si adegua al device type scelto.
+                Obbligatorio.
+
+Buffer SCP      quanti KB spedire per volta. Il valore di partenza (128) va
+                bene quasi sempre; il pulsante "i" accanto al campo spiega
+                quando e perche' cambiarlo, e come velocizzare i
+                trasferimenti agendo sullo switch.
+
+Timeout         secondi di attesa prima di dichiarare fallita la
+                connessione. Di partenza 30.
+
+
+UN SOLO DISPOSITIVO - scheda "Singolo dispositivo"
+--------------------------------------------------
+
+1. Scrivere l'Host (nome DNS o indirizzo IP) e premere "Test connessione".
+
+   Il test apre la sessione SSH, entra in enable, verifica che il server SCP
+   sia attivo e, su Cisco IOS e IOS-XE, che ci sia la AAA authorization. Se
+   manca il server SCP o la AAA authorization il programma chiede prima di
+   toccare la configurazione: niente viene applicato senza una conferma
+   esplicita. Se manca 'aaa new-model' non chiede niente e non lo configura:
+   il log dice cosa scrivere a mano. Alla fine elenca i file presenti
+   sull'apparato.
+
+2. Scegliere Upload o Download.
+
+   Upload      "File locale" e' il file sul PC; "Nome remoto" e' come si
+               chiamera' sull'apparato (vuoto = stesso nome).
+               Prima di partire il programma controlla lo spazio libero sul
+               filesystem dove finira' il file, anche se "Nome remoto" ne
+               indica uno diverso (usbflash0:immagine.bin). Se l'apparato non
+               riporta lo spazio libero, il log dice che il controllo e'
+               saltato.
+
+   Download    l'elenco dei file dell'apparato e' gia' li': basta
+               selezionarne uno ("Aggiorna elenco" lo rilegge). "Salva in"
+               e' la cartella del PC. Durante il download il file si chiama
+               <nome>.part e prende il suo nome solo a download finito: se
+               qualcosa va storto, un file che c'era gia' con quel nome resta
+               com'era.
+
+3. Premere "Avvia". La barra mostra l'avanzamento; "Annulla" ferma tutto,
+   anche se premuto prima che il trasferimento vero e proprio sia partito.
+
+   Spuntando "Verifica il checksum" e incollando l'hash del vendor nel campo
+   accanto, a fine trasferimento il programma controlla che il file sia
+   quello giusto: in upload lo fa calcolare all'apparato, in download lo
+   calcola sulla copia salvata sul PC. Vedi VERIFICA DEL CHECKSUM piu'
+   avanti.
+
+Finito il trasferimento la sessione resta aperta: si possono fare piu'
+trasferimenti di fila senza rifare il test. "Disconnetti" chiude la sessione
+e rimette a posto la configurazione che era stata cambiata.
+
+
+PIU' DISPOSITIVI - scheda "Multi-dispositivo"
+----------------------------------------------
+
+Stessa operazione ripetuta su una lista di apparati, con le credenziali
+comuni scritte in alto.
+
+1. Elencare gli host nel riquadro a sinistra, uno per riga, oppure premere
+   "Importa da file..." (formato piu' sotto; passando il mouse sul pulsante
+   compare la stessa spiegazione). "Svuota" cancella l'elenco.
+
+2. Spuntare le opzioni a destra:
+
+   Abilita SCP server se assente
+   Applica AAA authorization se assente
+       in coda non compaiono finestre di conferma: queste spunte SONO la
+       risposta. Se sono tolte, un apparato senza SCP attivo viene saltato
+       con un errore invece di essere riconfigurato.
+
+   Ripristina la configurazione a fine trasferimento
+       toglie dall'apparato quello che il programma ha aggiunto.
+
+   Prosegui con gli altri dispositivi in caso di errore
+       se e' tolta, il primo errore ferma la coda.
+
+   Verifica il checksum
+       con l'hash del vendor incollato nel campo "Hash atteso", ogni file
+       deve risultare quello giusto: in upload lo conferma l'apparato, in
+       download lo controlla il programma sulla copia scaricata. Chi ha un
+       hash diverso risulta in rosso nel Riepilogo; chi non e' stato
+       possibile verificare, in giallo. Vedi la sezione qui sotto.
+
+3. Scegliere Upload o Download e compilare i campi.
+
+4. Premere "Avvia coda". "Ferma" annulla il trasferimento in corso e salta
+   gli apparati rimanenti: nel Riepilogo il primo risulta "annullato
+   dall'utente", gli altri "coda interrotta".
+
+Il Riepilogo in fondo mostra una riga per apparato:
+
+   OK            verde: tutto a posto.
+   ATTENZIONE    gialla: il file e' passato, ma qualcosa resta da
+                 controllare, scritto accanto. Il checksum chiesto non si e'
+                 potuto verificare, il ripristino della configurazione non
+                 e' riuscito, oppure l'apparato ha chiuso la sessione prima
+                 di confermare di aver scritto il file.
+   ERRORE        rossa: non e' andato a buon fine, col motivo accanto. Se un
+                 upload si e' interrotto a meta', il dettaglio dice quale
+                 file incompleto e' rimasto sull'apparato.
+
+In download i file vengono salvati come <host>_<nomefile>, cosi' apparati
+diversi non si sovrascrivono a vicenda. Se nella cartella ci sono gia' file
+con quei nomi (da un giro precedente), il programma chiede prima di partire
+se sovrascriverli: a coda avviata nessuno potrebbe rispondere.
+
+
+VERIFICA DEL CHECKSUM
+---------------------
+
+La spunta "Verifica il checksum" e' facoltativa e di suo e' tolta. Serve
+quando si ha in mano l'hash del file: i vendor lo pubblicano accanto al
+download, ed e' l'unico modo per sapere se il file trasferito e' davvero
+quello giusto.
+
+L'hash si incolla nel campo "Hash atteso", scegliendo nella tendina accanto
+l'algoritmo corrispondente: md5 di norma, sha512 se il vendor da' quello. Si
+incolla tale e quale — spazi, a capo e maiuscole li sistema il programma.
+
+In upload, a trasferimento finito, viene mandato all'apparato
+
+    verify /md5 flash:immagine.bin <hash incollato>
+
+e l'apparato risponde se il file che ha a bordo ha davvero quell'hash. In
+download l'hash lo calcola il programma sulla copia appena salvata sul PC:
+e' quella che si usera', ed e' quella che conta.
+
+L'esito finisce sulla riga di stato: "Completato — checksum md5 OK", oppure
+in rosso "Trasferito, ma il checksum NON corrisponde". Se la verifica non si
+e' potuta fare, o la risposta dell'apparato non si capisce, la riga comincia
+con ⚠ e il pulsante nella barra delle applicazioni diventa giallo: il file
+e' passato, ma nessuno ha confermato che sia quello giusto.
+
+Serve perche' SCP segnala gli errori di trasporto, ma non tutto il resto: un
+file troncato da una flash piena, scritto male, o semplicemente sbagliato
+gia' in partenza arriva a fine trasferimento senza che nessuno protesti, e il
+problema salta fuori al reload.
+
+Spunta, algoritmo e hash sono gli stessi nelle due schede: il file da caricare
+e' uno solo, e l'hash che gli sta accanto pure, che lo si mandi a un apparato
+o a venti.
+
+Con la spunta attiva e il campo vuoto — o con dentro qualcosa che non e' un
+hash — il programma lo dice e non parte. Meglio accorgersene subito che dopo
+dieci minuti di upload.
+
+In upload funziona su Cisco IOS, IOS-XE, NX-OS, ASA e Linux. Sulle altre
+piattaforme la spunta non si puo' usare per un upload: il programma lo dice
+prima di partire, e il checksum va controllato a mano a trasferimento finito.
+In download funziona ovunque, perche' il conto lo fa il programma. md5 lo
+capiscono tutti; sha512 vuole immagini IOS-XE recenti, e dove non c'e'
+l'apparato risponde "Invalid input": in quel caso il programma lo riporta e
+dichiara la verifica non riuscita, invece di far passare per controllato un
+file che non ha controllato.
+
+Se l'hash non coincide, il file NON e' quello giusto e va ritrasferito: il
+log riporta quello atteso e quello trovato, e in coda l'apparato risulta in
+rosso nel Riepilogo.
+
+La verifica costa tempo, perche' l'apparato deve rileggersi tutto il file: su
+un'immagine da qualche centinaio di MB possono volerci minuti, durante i quali
+il programma resta in attesa della risposta.
+
+
+AVANZAMENTO SULL'ICONA
+----------------------
+
+Mentre un trasferimento e' in corso, Windows disegna l'avanzamento anche
+sull'icona del programma nella barra delle applicazioni. Si puo' quindi
+ridurre la finestra a icona e andare a fare altro: il pulsante si riempie
+man mano che il file passa, resta pieno a lavoro finito, diventa giallo se
+e' finito ma c'e' qualcosa da controllare (un checksum non verificato, un
+ripristino non riuscito) e rosso se qualcosa non e' andato a buon fine.
+
+Vale per entrambe le schede: su singolo dispositivo l'avanzamento conta i
+byte del file, in coda i dispositivi gia' elaborati, compresi quelli finiti
+in errore. Un nuovo "Test connessione" azzera l'indicazione.
+
+
+FORMATO DEL FILE CON L'ELENCO HOST
+----------------------------------
+
+"Importa da file..." accetta un file di testo, un host per riga:
+
+    # sede di Milano
+    10.0.0.1
+    10.0.0.2
+    sw-core-01.azienda.local
+
+    # sede di Roma
+    192.168.10.5
+
+Regole:
+
+  - righe vuote ignorate
+  - righe che iniziano con # ignorate (commenti)
+  - spazi a inizio e fine riga tolti
+  - un host ripetuto viene preso una volta sola
+  - la riga viene letta INTERA: un file con piu' colonne non va bene,
+    "10.0.0.1,milano" verrebbe usato tutto come nome dell'host
+  - niente utente e password nel file: valgono quelli dei campi in alto,
+    uguali per tutti gli apparati
+
+Quello che si importa si aggiunge alla lista gia' presente, non la
+sostituisce.
+
+
+PROFILI
+-------
+
+"Salva" memorizza host, utente, device type, file system, buffer e timeout
+sotto un nome, per non riscriverli ogni volta. Le password non vengono
+salvate: vanno ridigitate a ogni avvio del programma. "Elimina" toglie il
+profilo scelto, dopo una conferma.
+
+
+COSA CAMBIA SULL'APPARATO
+-------------------------
+
+Su Cisco IOS / IOS-XE / NX-OS / ASA, e solo se l'operatore acconsente, il
+programma puo' aggiungere il comando che accende il server SCP
+
+    ip scp server enable          (IOS / IOS-XE)
+    feature scp-server            (NX-OS)
+    ssh scopy enable              (ASA)
+
+e, solo su IOS / IOS-XE, la riga
+
+    aaa authorization exec default local
+
+che e' l'altro requisito perche' SCP funzioni. 'aaa new-model' non viene mai
+configurato dal programma: se manca, il log dice cosa scrivere a mano.
+
+Se l'apparato rifiuta uno di questi comandi (di solito per un utente senza
+privilegi sufficienti), il programma lo scrive nel log e non lo conta come
+applicato: a bordo non e' cambiato niente, e non c'e' niente da togliere.
+
+Con "Ripristina configurazione" attivo, alla disconnessione viene tolto quello
+che era stato aggiunto: se una riga c'era gia' prima, resta. Se il ripristino
+non riesce, il log dice cosa e' rimasto a bordo, e in coda la riga
+dell'apparato diventa gialla.
+
+Togliendo quella spunta non viene rimosso niente, AAA authorization compresa:
+la configurazione resta come il programma l'ha lasciata, e il log elenca cosa
+c'e' rimasto. Vale allo stesso modo sul singolo apparato e in coda.
+
+Sulle altre piattaforme (Huawei, HP, Aruba, Juniper, Linux) il programma non
+manda nessun comando di configurazione: si limita a elencare i file e a
+trasferire, dando per scontato che SCP sia gia' attivo. E' una scelta voluta:
+mandare a un apparato in produzione un comando non verificato costa piu' di
+una verifica saltata.
+
+Il programma non salva mai la configurazione: nessun "write memory" viene
+eseguito. Quello che aggiunge vive finche' non si riavvia l'apparato.
+
+Chiudendo la finestra con un trasferimento o una coda in corso il programma
+chiede conferma; se si esce, annulla il trasferimento, rimette a posto la
+configurazione e solo dopo chiude. In upload il file incompleto resta
+sull'apparato: il log dice quale.
+
+
+DOVE FINISCONO I FILE
+---------------------
+
+I file scaricati vanno dove indicato in "Salva in".
+
+Profili e log stanno nella cartella personale dell'utente Windows:
+
+    %USERPROFILE%\.filetrasf-inator\
+
+Il pulsante "Apri cartella log" in fondo alla finestra la apre direttamente.
+Il log su file e' uno al giorno (filetrasf-inator-AAAAMMGG.log), e tutte le
+sessioni dello stesso giorno finiscono nello stesso file: e' li' che guardare
+quando un trasferimento non e' andato come doveva. Se il file non si puo'
+scrivere, la finestra lo dice. "Pulisci" svuota il log a video, non quello
+su file.
+
+
+SE QUALCOSA NON FUNZIONA
+------------------------
+
+"Authentication failed"
+    utente o password errati, oppure l'utente non e' abilitato all'accesso
+    SSH sull'apparato.
+
+"Privilege denied" durante il trasferimento
+    manca la AAA authorization. Rifare il test connessione e accettare
+    quando il programma propone di sistemarla.
+
+Il test connessione va in timeout
+    l'apparato non risponde in SSH: verificare raggiungibilita', ACL sulla
+    vty e che SSH sia effettivamente attivo. Alzare il Timeout serve solo
+    con apparati lenti, non con apparati irraggiungibili.
+
+Trasferimento lentissimo
+    e' quasi sempre la finestra TCP/SSH dell'apparato. Il pulsante "i"
+    accanto al Buffer SCP elenca i comandi che la allargano.
+
+Spazio insufficiente
+    il programma avvisa prima di partire quando l'apparato riporta lo spazio
+    libero. Cancellare qualcosa dalla flash e riprovare.
+
+Trasferimento interrotto a meta'
+    in download non resta nessun file troncato sul PC, e un file che c'era
+    gia' con quel nome resta com'era. In upload, dove la piattaforma lo
+    permette (Cisco IOS, IOS-XE, NX-OS, ASA, Linux), il programma propone di
+    cancellare dall'apparato il file incompleto; altrove, e in coda, il log
+    dice quale file togliere a mano.
+
+"L'apparato ha rifiutato l'abilitazione dell'SCP server"
+    di solito l'utente non ha i privilegi per la configurazione (serve
+    privilege 15). Il log riporta la risposta dell'apparato.
+
+"Completato senza conferma finale dell'apparato"
+    l'apparato ha chiuso la sessione appena ricevuto l'ultimo byte, prima di
+    confermare di averlo scritto. Alcuni modelli fanno cosi' e il file di
+    solito e' a posto, ma per esserne certi serve la verifica del checksum.
+
+"Checksum md5 NON corrispondente" (o sha512)
+    il file a bordo non ha l'hash atteso: va ritrasferito, e non usato cosi'
+    com'e'. Prima di rifare tutto vale la pena controllare di aver incollato
+    l'hash del file giusto — sulle pagine dei vendor ce n'e' uno per ogni
+    versione. Se l'hash e' quello e il problema si ripresenta, guardare lo
+    spazio libero sulla flash e provare con un Buffer SCP piu' basso.
+
+"Esito della verifica non riconosciuto"
+    l'apparato non ha risposto come previsto al comando di verifica, di solito
+    perche' non conosce l'algoritmo scelto: riprovare con md5. Il
+    trasferimento e' comunque andato a buon fine; a mancare e' solo la
+    conferma, ed e' per questo che la riga resta gialla.
+
+La sezione trasferimento resta grigia
+    si attiva solo dopo un test connessione riuscito. Cambiando un parametro
+    di connessione il test va rifatto.
+
+
+NOTE
+----
+
+  - il pulsante "Info" in fondo alla finestra mostra questa guida
+  - i pulsanti "i" accanto a Device type e Buffer SCP aprono le rispettive
+    spiegazioni di dettaglio
+  - il programma non salva mai le password, ne' su disco ne' nei log
