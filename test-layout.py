@@ -20,12 +20,8 @@ errors = []
 
 
 def fail(msg):
-    errors.append(msg)
+    errors.append(f"[{ft.LINGUA}] {msg}")
     print(f"  FAIL {msg}")
-
-
-app = ft.App()
-app.root.update_idletasks()
 
 
 def misura(w):
@@ -72,63 +68,72 @@ def verifica(etichetta, larghezza, altezza, modalita, scheda):
         print(f"  ok   {etichetta:<34} {dettaglio}")
 
 
-print(f"Dimensione naturale: {app.root.winfo_reqwidth()}x{app.root.winfo_reqheight()}")
-print(f"Minimo impostato:    {app.root.minsize()}")
-print()
-
-# Il caso "minimo" usa il minimo che dichiara il programma, non un numero
-# scritto qui: se un domani la finestra cresce di una riga e il minimo viene
-# alzato, questo test deve continuare a controllare il minimo VERO.
-MIN_W, MIN_H = app.root.minsize()
-
-casi = [
-    ("minimo, upload", MIN_W, MIN_H),
-    ("minimo, download", MIN_W, MIN_H),
-    ("medio, upload", 1000, 840),
-    ("medio, download", 1000, 840),
-    ("largo, upload", 1900, 1000),
-    ("largo, download", 1900, 1000),
-    ("stretto e alto", 800, 1200),
-    ("largo e basso", 1600, 600),
-]
-for etichetta, w, h in casi:
-    modalita = "download" if "download" in etichetta else "upload"
-    verifica(f"singolo / {etichetta}", w, h, modalita, app.tab_single)
-
-print()
-for etichetta, w, h in [("minimo", MIN_W, MIN_H), ("medio", 1000, 840), ("largo", 1900, 1000)]:
-    verifica(f"multi / {etichetta}", w, h, "upload", app.tab_batch)
-
-print()
-# Passare da una scheda all'altra e da upload a download non deve rompere nulla
-for _ in range(3):
-    for scheda in (app.tab_single, app.tab_batch):
-        for modalita in ("upload", "download"):
-            app.operation.set(modalita)
-            app._toggle_operation()
-            app.notebook.select(scheda)
-            app.root.update_idletasks()
-app.root.geometry("1000x840")
-app.root.update()
-h_log = app.log_frame.winfo_height()
-if h_log <= 30:
-    fail(f"dopo vari cambi di scheda il log e' alto {h_log}px")
-else:
-    print(f"  ok   {'cambi ripetuti scheda/modalita':<34} log={h_log}px")
-
-# Il divisorio deve essere trascinabile
-try:
-    app.paned.sashpos(0, 300)
+# Stesse prove in tutte e due le lingue: le scritte inglesi hanno lunghezze
+# diverse da quelle italiane, e la finestra si dimensiona su quello che c'e'
+# dentro. Una App per volta: le variabili Tk senza padrone finiscono nella
+# prima finestra aperta.
+for lingua in ("it", "en"):
+    ft.LINGUA = lingua
+    app = ft.App()
     app.root.update_idletasks()
-    if abs(app.paned.sashpos(0) - 300) > 60:
-        fail(f"divisorio non spostabile: {app.paned.sashpos(0)}")
-    else:
-        print(f"  ok   {'divisorio trascinabile':<34} sash={app.paned.sashpos(0)}")
-except Exception as e:
-    fail(f"divisorio: {type(e).__name__}: {e}")
+    print(f"=== Lingua: {lingua} ===")
+    print(f"Dimensione naturale: {app.root.winfo_reqwidth()}x{app.root.winfo_reqheight()}")
+    print(f"Minimo impostato:    {app.root.minsize()}")
+    print()
 
-app.bridge.stop()
-app.root.destroy()
+    # Il caso "minimo" usa il minimo che dichiara il programma, non un numero
+    # scritto qui: se un domani la finestra cresce di una riga e il minimo viene
+    # alzato, questo test deve continuare a controllare il minimo VERO.
+    MIN_W, MIN_H = app.root.minsize()
+
+    casi = [
+        ("minimo, upload", MIN_W, MIN_H),
+        ("minimo, download", MIN_W, MIN_H),
+        ("medio, upload", 1000, 840),
+        ("medio, download", 1000, 840),
+        ("largo, upload", 1900, 1000),
+        ("largo, download", 1900, 1000),
+        ("stretto e alto", 800, 1200),
+        ("largo e basso", 1600, 600),
+    ]
+    for etichetta, w, h in casi:
+        modalita = "download" if "download" in etichetta else "upload"
+        verifica(f"singolo / {etichetta}", w, h, modalita, app.tab_single)
+
+    print()
+    for etichetta, w, h in [("minimo", MIN_W, MIN_H), ("medio", 1000, 840), ("largo", 1900, 1000)]:
+        verifica(f"multi / {etichetta}", w, h, "upload", app.tab_batch)
+
+    print()
+    # Passare da una scheda all'altra e da upload a download non deve rompere nulla
+    for _ in range(3):
+        for scheda in (app.tab_single, app.tab_batch):
+            for modalita in ("upload", "download"):
+                app.operation.set(modalita)
+                app._toggle_operation()
+                app.notebook.select(scheda)
+                app.root.update_idletasks()
+    app.root.geometry("1000x840")
+    app.root.update()
+    h_log = app.log_frame.winfo_height()
+    if h_log <= 30:
+        fail(f"dopo vari cambi di scheda il log e' alto {h_log}px")
+    else:
+        print(f"  ok   {'cambi ripetuti scheda/modalita':<34} log={h_log}px")
+
+    # Il divisorio deve essere trascinabile
+    try:
+        app.paned.sashpos(0, 300)
+        app.root.update_idletasks()
+        if abs(app.paned.sashpos(0) - 300) > 60:
+            fail(f"divisorio non spostabile: {app.paned.sashpos(0)}")
+        else:
+            print(f"  ok   {'divisorio trascinabile':<34} sash={app.paned.sashpos(0)}")
+    except Exception as e:
+        fail(f"divisorio: {type(e).__name__}: {e}")
+
+    app.bridge.stop()
+    app.root.destroy()
 
 print()
 if errors:

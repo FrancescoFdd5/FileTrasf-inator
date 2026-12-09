@@ -25,13 +25,14 @@ Per la lista completa dei device_type supportati:
 by Console di Spilamberto
 """
 
-__version__ = "5.3.2"
+__version__ = "5.3.3"
 
 import copy
 import ctypes
 import errno
 import hashlib
 import json
+import locale
 import os
 import queue
 import re
@@ -66,6 +67,7 @@ except ImportError:  # netmiko 3.x
 # ---------------------------------------------------------------------------
 APP_DIR = os.path.join(os.path.expanduser("~"), ".filetrasf-inator")
 PROFILES_FILE = os.path.join(APP_DIR, "profili.json")
+IMPOSTAZIONI_FILE = os.path.join(APP_DIR, "impostazioni.json")   # lingua scelta
 LOG_DIR = os.path.join(APP_DIR, "log")
 
 # File distribuiti insieme al programma: da sorgente stanno accanto al .py,
@@ -74,6 +76,8 @@ LOG_DIR = os.path.join(APP_DIR, "log")
 #               E' cosa diversa da LEGGIMI.txt, che parla del progetto (test,
 #               compilazione, struttura della cartella) e non serve a chi ha
 #               in mano solo l'exe.
+#               In inglese la guida e' GUIDE.txt: il nome si traduce come
+#               ogni altro testo, con tr(GUIDA_NAME).
 #   scp.ico     icona, sia dell'eseguibile sia delle finestre.
 GUIDA_NAME = "GUIDA.txt"
 ICONA_NAME = "scp.ico"
@@ -101,15 +105,77 @@ def intestazione(coda: str = "") -> str:
     return f"{NOME_PROGRAMMA} v{__version__}{coda}"
 
 
-def guida_text() -> str:
-    """Contenuto della guida, stringa vuota se il file non e' reperibile.
+# ---------------------------------------------------------------------------
+# Lingua
+#
+# Il sorgente e' scritto in italiano. Ogni testo per chi usa il programma
+# passa da tr(), che in inglese lo cerca nel dizionario INGLESE in fondo al
+# file: test-logica pretende che ogni tr() abbia la sua traduzione. La lingua
+# si decide una volta, all'avvio: quella scelta nella finestra se c'e',
+# altrimenti quella di Windows. Cambiarla vale dall'avvio successivo: i
+# testi si scrivono quando si costruisce la finestra.
+# ---------------------------------------------------------------------------
+LINGUA = "it"       # "it" o "en": la decide l'avvio, i test la cambiano a mano
+
+
+def tr(testo: str, lingua: str = None) -> str:
+    """Il testo nella lingua del programma, o in quella indicata."""
+    if (lingua or LINGUA) == "en":
+        return INGLESE.get(testo, testo)
+    return testo
+
+
+def lingua_del_pc() -> str:
+    """"it" se Windows e' in italiano, "en" con qualunque altra lingua.
+
+    Conta la lingua dell'interfaccia di Windows, non il formato regionale:
+    chi ha Windows in inglese e le date all'italiana legge i menu in
+    inglese. Fuori da Windows decide la lingua dell'ambiente.
+    """
+    try:
+        # 0x10 e' l'italiano in tutte le sue varianti (Italia, Svizzera)
+        italiano = ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x10
+    except AttributeError:          # ctypes.windll c'e' solo su Windows
+        italiano = (locale.getlocale()[0] or "").lower().startswith("it")
+    return "it" if italiano else "en"
+
+
+def carica_lingua() -> str:
+    """Lingua scelta nella finestra: "it", "en", oppure "auto" se non ne e'
+    stata scelta una o il file non si legge, e allora decide il PC."""
+    try:
+        with open(IMPOSTAZIONI_FILE, encoding="utf-8") as fh:
+            scelta = json.load(fh).get("lingua")
+    except (OSError, ValueError, AttributeError):
+        return "auto"
+    return scelta if scelta in ("it", "en") else "auto"
+
+
+def salva_lingua(scelta: str) -> bool:
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        with open(IMPOSTAZIONI_FILE, "w", encoding="utf-8") as fh:
+            json.dump({"lingua": scelta}, fh, indent=2)
+        return True
+    except OSError:
+        return False
+
+
+def lingua_da_usare(scelta: str) -> str:
+    """La lingua per una scelta della tendina: "auto" segue il PC."""
+    return lingua_del_pc() if scelta == "auto" else scelta
+
+
+def guida_text(lingua: str = None) -> str:
+    """Contenuto della guida nella lingua del programma (o in quella
+    indicata), stringa vuota se il file non e' reperibile.
 
     Il testo non e' duplicato nel sorgente apposta: cosi' la finestra Info
     mostra sempre lo stesso GUIDA.txt che sta nella cartella del progetto,
     senza il rischio che le due copie divergano.
     """
     try:
-        with open(resource_path(GUIDA_NAME), encoding="utf-8", errors="replace") as fh:
+        with open(resource_path(tr(GUIDA_NAME, lingua)), encoding="utf-8", errors="replace") as fh:
             return fh.read()
     except OSError:
         return ""
@@ -373,15 +439,15 @@ def verifica_locale(percorso, atteso, algo, log):
     sorgente, non la copia che si andra' a usare. Restituisce (esito,
     dettaglio) come DeviceSession.verifica.
     """
-    log(f"Verifica del checksum {algo} sulla copia scaricata...")
+    log(tr("Verifica del checksum {algo} sulla copia scaricata...").format(algo=algo))
     calcolato = hash_locale(percorso, algo)
     if calcolato == atteso:
-        log(f"✔ Checksum {algo} verificato: la copia scaricata e' quella giusta.")
-        return True, f"checksum {algo} OK"
-    log(f"✘ Checksum {algo} NON corrispondente: la copia scaricata e' diversa.")
-    log(f"    atteso:    {atteso}")
-    log(f"    calcolato: {calcolato}")
-    return False, f"checksum {algo} non corrispondente"
+        log(tr("✔ Checksum {algo} verificato: la copia scaricata e' quella giusta.").format(algo=algo))
+        return True, tr("checksum {algo} OK").format(algo=algo)
+    log(tr("✘ Checksum {algo} NON corrispondente: la copia scaricata e' diversa.").format(algo=algo))
+    log(tr("    atteso:    {hash}").format(hash=atteso))
+    log(tr("    calcolato: {hash}").format(hash=calcolato))
+    return False, tr("checksum {algo} non corrispondente").format(algo=algo)
 
 
 def resolve_remote_path(user_input: str, remote_fs: str):
@@ -468,21 +534,21 @@ def normalizza_hash(testo: str, algo: str = ALGO_DEFAULT):
     """
     pulito = "".join(testo.split()).lower()
     if not pulito:
-        return "", ("Incolla l'hash che il vendor pubblica accanto al file, "
-                    "oppure togli la spunta della verifica.")
+        return "", tr("Incolla l'hash che il vendor pubblica accanto al file, "
+                      "oppure togli la spunta della verifica.")
 
     fuori = sorted(set(c for c in pulito if c not in "0123456789abcdef"))
     if fuori:
-        return pulito, ("Un hash contiene solo cifre e lettere dalla A alla F. "
-                        f"Qui dentro c'e' anche: {' '.join(fuori)}")
+        return pulito, tr("Un hash contiene solo cifre e lettere dalla A alla F. "
+                          "Qui dentro c'e' anche: {caratteri}").format(caratteri=" ".join(fuori))
 
     lunghezza = ALGORITMI_HASH.get(algo, 32)
     if len(pulito) != lunghezza:
-        problema = (f"Un hash {algo} e' lungo {lunghezza} caratteri, "
-                    f"questo ne ha {len(pulito)}.")
+        problema = tr("Un hash {algo} e' lungo {lunghezza} caratteri, questo ne ha {questo}.").format(
+            algo=algo, lunghezza=lunghezza, questo=len(pulito))
         for altro, lung in ALGORITMI_HASH.items():
             if altro != algo and len(pulito) == lung:
-                problema += f" Sembra un {altro}: cambia la tendina accanto alla spunta."
+                problema += tr(" Sembra un {altro}: cambia la tendina accanto alla spunta.").format(altro=altro)
         return pulito, problema
 
     return pulito, None
@@ -550,30 +616,31 @@ def friendly_error(exc: Exception) -> str:
     # non trovato sul dispositivo", e il tecnico cercherebbe sull'apparato.
     if isinstance(exc, OSError) and (exc.filename or exc.errno == errno.ENOSPC):
         dove = f": {exc.filename}" if exc.filename else ""
-        return f"Errore sul PC, non sul dispositivo ({exc.strerror or s}){dove}"
+        return tr("Errore sul PC, non sul dispositivo ({errore}){dove}").format(
+            errore=exc.strerror or s, dove=dove)
     if isinstance(exc, (paramiko.AuthenticationException, NetmikoAuthenticationException)):
-        return "Autenticazione fallita: username, password o enable password errati."
+        return tr("Autenticazione fallita: username, password o enable password errati.")
     if isinstance(exc, (socket.timeout, NetmikoTimeoutException)) or "timed out" in low:
-        return ("Timeout: il dispositivo non risponde. Verifica indirizzo, "
-                "raggiungibilita' e che SSH sia attivo.")
+        return tr("Timeout: il dispositivo non risponde. Verifica indirizzo, "
+                  "raggiungibilita' e che SSH sia attivo.")
     if "authentication" in low and "fail" in low:
-        return "Autenticazione fallita: username, password o enable password errati."
+        return tr("Autenticazione fallita: username, password o enable password errati.")
     if "refused" in low or "unable to connect to port" in low:
-        return "Connessione rifiutata: SSH non e' in ascolto su quella porta."
+        return tr("Connessione rifiutata: SSH non e' in ascolto su quella porta.")
     if "unreachable" in low or "getaddrinfo" in low or "name or service not known" in low:
-        return "Host irraggiungibile o nome non risolvibile."
+        return tr("Host irraggiungibile o nome non risolvibile.")
     if "pattern not detected" in low or "search pattern never detected" in low:
-        return "Il dispositivo risponde ma il 'Device type' selezionato non sembra corretto."
+        return tr("Il dispositivo risponde ma il 'Device type' selezionato non sembra corretto.")
     if "privilege denied" in low or "permission denied" in low:
-        return ("Privilege denied: sul dispositivo manca 'aaa authorization exec "
-                "default local' oppure l'utente non ha privilegio 15.")
+        return tr("Privilege denied: sul dispositivo manca 'aaa authorization exec "
+                  "default local' oppure l'utente non ha privilegio 15.")
     if "no such file" in low:
-        return "File non trovato sul dispositivo: controlla nome e filesystem."
+        return tr("File non trovato sul dispositivo: controlla nome e filesystem.")
     if "no space left" in low or "not enough space" in low:
-        return "Spazio insufficiente sul filesystem del dispositivo."
+        return tr("Spazio insufficiente sul filesystem del dispositivo.")
     if "connection reset" in low or "closed by" in low:
-        return ("Connessione chiusa dal dispositivo: possibile limite di sessioni "
-                "SSH contemporanee o timeout della vty.")
+        return tr("Connessione chiusa dal dispositivo: possibile limite di sessioni "
+                  "SSH contemporanee o timeout della vty.")
     return s
 
 
@@ -927,6 +994,76 @@ comandi CLI e senza elenco dei file.
 """.format(url=NETMIKO_PLATFORMS_URL)
 
 
+BUFFER_INFO = """OTTIMIZZAZIONE VELOCITA' SCP
+============================
+
+Il campo "Buffer SCP (KB)" controlla quanti dati il client invia per ogni
+operazione. Il valore deve essere uguale o inferiore alla window SSH/TCP
+configurata sullo switch, altrimenti non ha effetto.
+
+
+CHE VALORE METTERE NEL CAMPO BUFFER
+-------------------------------------
+
+  Config sullo switch                       -> Buffer da impostare
+  -----------------------------------------------------------------
+  Nessuna modifica (default di fabbrica)    -> 128
+  ip tcp window-size 65535                  ->  64
+  ip ssh window-size 65535                  ->  64
+    + ip tcp window-size 65535
+  ip ssh bulk-mode 131072                   -> 128
+  ip ssh bulk-mode 262144                   -> 256
+  ip ssh bulk-mode 524288                   -> 512
+
+  Regola: buffer <= window dello switch.
+  Nel dubbio 128 va bene per la maggior parte dei casi.
+
+
+COME OTTIMIZZARE LATO SWITCH
+------------------------------
+
+1) IOS-XE 17.2.1 e superiori (C9200, C9300, ecc.)
+   Singolo comando, il piu' efficace:
+
+   switch(config)# ip ssh bulk-mode 131072
+
+   Valori: 131072 - 1073741824 (128 KB - 1 GB)
+   Da IOS-XE 17.10.1 e' abilitato di default a 128 KB.
+
+2) IOS-XE 16.6.1 - 17.2.0 e IOS classic 15.x
+   Due comandi accoppiati (devono corrispondere):
+
+   switch(config)# ip ssh window-size 65535
+   switch(config)# ip tcp window-size 65535
+
+   Default: ~4128 bytes. Portarli a 65535 migliora sensibilmente.
+
+
+COME VERIFICARE LA CONFIG ATTUALE
+-----------------------------------
+
+   switch# show run all | include tcp window
+   switch# show run all | include ssh window
+   switch# show run all | include ssh bulk
+
+
+NOTA SULLA AAA AUTHORIZATION
+------------------------------
+SCP richiede che sullo switch sia configurato:
+
+   aaa new-model
+   aaa authentication login default local
+   aaa authorization exec default local
+   username <utente> privilege 15 secret <password>
+
+Senza "aaa authorization exec default local" SCP dara' errore
+"Privilege denied".
+
+Il programma verifica e offre di configurare automaticamente
+"aaa authorization exec default local" durante il test.
+"""
+
+
 # ---------------------------------------------------------------------------
 # Logging: a video (via bridge) e su file
 # ---------------------------------------------------------------------------
@@ -968,8 +1105,9 @@ class Logger:
                 # si e' smesso di scrivere, e il log su file e' la traccia di
                 # cosa il programma ha fatto agli apparati.
                 if self._sink:
-                    self._sink(f"[{datetime.now():%H:%M:%S}] ⚠ Log su file interrotto ({e}): "
-                               "da qui in poi le righe restano solo nella finestra.\n")
+                    self._sink(f"[{datetime.now():%H:%M:%S}] "
+                               + tr("⚠ Log su file interrotto ({errore}): da qui in poi le "
+                                    "righe restano solo nella finestra.").format(errore=e) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -1070,7 +1208,8 @@ class DeviceSession:
                 # resterebbe occupata l'unica vty fino al suo timeout.
                 self.close()
                 raise
-        self.log("✔ Connessione SSH OK" + (", enable mode OK." if self.cmds["enable"] else "."))
+        self.log(tr("✔ Connessione SSH OK, enable mode OK.") if self.cmds["enable"]
+                 else tr("✔ Connessione SSH OK."))
 
     def close(self):
         if self.conn:
@@ -1085,33 +1224,35 @@ class DeviceSession:
         """Verifica il server SCP. Restituisce i comandi applicati (da annullare)."""
         c = self.cmds
         if not c["scp_check"]:
-            self.log("• Verifica SCP server non disponibile su questa piattaforma: "
-                     "assicurati che sia attivo.")
+            self.log(tr("• Verifica SCP server non disponibile su questa piattaforma: "
+                        "assicurati che sia attivo."))
             return []
 
         out = self.conn.send_command(c["scp_check"])
         marker = c["scp_marker"]
         active = any(line.strip() == marker for line in out.splitlines())
         if active:
-            self.log("✔ SCP server attivo.")
+            self.log(tr("✔ SCP server attivo."))
             return []
 
-        self.log("⚠ SCP server NON attivo.")
+        self.log(tr("⚠ SCP server NON attivo."))
         if not c["scp_enable"]:
-            self.log("  Abilitazione automatica non supportata: configuralo a mano.")
+            self.log(tr("  Abilitazione automatica non supportata: configuralo a mano."))
             return []
 
+        # Il titolo non si traduce: in coda e' lui a dire quale spunta risponde.
         if self.decide("SCP Server",
-                       "Il server SCP non e' attivo sul dispositivo.\nVuoi abilitarlo ora?"):
+                       tr("Il server SCP non e' attivo sul dispositivo.\nVuoi abilitarlo ora?")):
             rifiuto = errore_cli(self.conn.send_config_set(c["scp_enable"]))
             if rifiuto:
                 # Niente da ripristinare: a bordo non e' cambiato niente.
-                self.log(f"✘ L'apparato ha rifiutato l'abilitazione dell'SCP server: {rifiuto}")
+                self.log(tr("✘ L'apparato ha rifiutato l'abilitazione dell'SCP server: {rifiuto}").format(
+                    rifiuto=rifiuto))
                 return []
-            self.log(f"✔ SCP server abilitato ({', '.join(c['scp_enable'])}).")
+            self.log(tr("✔ SCP server abilitato ({comandi}).").format(comandi=", ".join(c["scp_enable"])))
             return list(c["scp_enable"])
 
-        self.log("SCP server non abilitato: i trasferimenti probabilmente falliranno.")
+        self.log(tr("SCP server non abilitato: i trasferimenti probabilmente falliranno."))
         return []
 
     # -- AAA --------------------------------------------------------------
@@ -1130,8 +1271,8 @@ class DeviceSession:
         has_authz = "aaa authorization exec" in out
 
         if not has_newmodel:
-            self.log("⚠ 'aaa new-model' non configurato: SCP potrebbe dare 'Privilege denied'.")
-            self.log("  Da configurare a mano sull'apparato:")
+            self.log(tr("⚠ 'aaa new-model' non configurato: SCP potrebbe dare 'Privilege denied'."))
+            self.log(tr("  Da configurare a mano sull'apparato:"))
             self.log("    aaa new-model")
             self.log("    aaa authentication login default local")
             self.log(f"    {AAA_AUTHZ_CMD}")
@@ -1141,19 +1282,21 @@ class DeviceSession:
             self.log("✔ AAA authorization OK.")
             return []
 
-        self.log("⚠ 'aaa authorization exec' non configurato: necessario per SCP.")
+        self.log(tr("⚠ 'aaa authorization exec' non configurato: necessario per SCP."))
         if self.decide("AAA Authorization",
-                       f"SCP richiede '{AAA_AUTHZ_CMD}' per funzionare.\n\n"
-                       "Vuoi applicarla ora?\n"
-                       "(Verra' rimossa alla disconnessione, se il ripristino e' attivo)"):
+                       tr("SCP richiede '{comando}' per funzionare.\n\n"
+                          "Vuoi applicarla ora?\n"
+                          "(Verra' rimossa alla disconnessione, se il ripristino e' attivo)").format(
+                           comando=AAA_AUTHZ_CMD)):
             rifiuto = errore_cli(self.conn.send_config_set([AAA_AUTHZ_CMD]))
             if rifiuto:
-                self.log(f"✘ L'apparato ha rifiutato '{AAA_AUTHZ_CMD}': {rifiuto}")
+                self.log(tr("✘ L'apparato ha rifiutato '{comando}': {rifiuto}").format(
+                    comando=AAA_AUTHZ_CMD, rifiuto=rifiuto))
                 return []
-            self.log("✔ AAA authorization configurata.")
+            self.log(tr("✔ AAA authorization configurata."))
             return [AAA_AUTHZ_CMD]
 
-        self.log("AAA non configurata: SCP potrebbe dare 'Privilege denied'.")
+        self.log(tr("AAA non configurata: SCP potrebbe dare 'Privilege denied'."))
         return []
 
     # -- filesystem -------------------------------------------------------
@@ -1176,17 +1319,17 @@ class DeviceSession:
         """Cancella un file sul dispositivo. False se non supportato o fallito."""
         tmpl = self.cmds["delete"]
         if not tmpl:
-            self.log("• Rimozione automatica non supportata su questa piattaforma.")
+            self.log(tr("• Rimozione automatica non supportata su questa piattaforma."))
             return False
         try:
             rifiuto = errore_cli(self.conn.send_command_timing(tmpl.format(path=self._arg(remote_path))))
         except Exception as e:
-            self.log(f"⚠ Rimozione fallita: {friendly_error(e)}")
+            self.log(tr("⚠ Rimozione fallita: {errore}").format(errore=friendly_error(e)))
             return False
         if rifiuto:
-            self.log(f"⚠ Rimozione fallita, l'apparato risponde: {rifiuto}")
+            self.log(tr("⚠ Rimozione fallita, l'apparato risponde: {rifiuto}").format(rifiuto=rifiuto))
             return False
-        self.log(f"✔ Rimosso dal dispositivo: {remote_path}")
+        self.log(tr("✔ Rimosso dal dispositivo: {percorso}").format(percorso=remote_path))
         return True
 
     # -- verifica del checksum --------------------------------------------
@@ -1206,35 +1349,35 @@ class DeviceSession:
         e' la frase che finisce nel Riepilogo della coda.
         """
         if not atteso:
-            self.log("• Verifica del checksum saltata: nessun hash da confrontare.")
-            return None, "nessun hash da confrontare"
+            self.log(tr("• Verifica del checksum saltata: nessun hash da confrontare."))
+            return None, tr("nessun hash da confrontare")
 
         tmpl = self.cmds["verify"]
         if not tmpl:
-            self.log("• Verifica del checksum non disponibile su questa piattaforma: "
-                     f"il comando va dato a mano ({algo} atteso: {atteso}).")
-            return None, "checksum non verificabile su questa piattaforma"
+            self.log(tr("• Verifica del checksum non disponibile su questa piattaforma: "
+                        "il comando va dato a mano ({algo} atteso: {hash}).").format(algo=algo, hash=atteso))
+            return None, tr("checksum non verificabile su questa piattaforma")
 
         comando = tmpl.format(path=self._arg(remote_path), algo=algo, hash=atteso)
-        self.log(f"Verifica del checksum sull'apparato: {comando}")
-        self.log("  Su file grandi puo' volerci qualche minuto.")
+        self.log(tr("Verifica del checksum sull'apparato: {comando}").format(comando=comando))
+        self.log(tr("  Su file grandi puo' volerci qualche minuto."))
         out = self._manda_lento(comando)
         esito, calcolato = esito_verifica(out, atteso, algo, comando)
 
         if esito is True:
-            self.log(f"✔ Checksum {algo} verificato: il file a bordo e' quello giusto.")
-            return True, f"checksum {algo} OK"
+            self.log(tr("✔ Checksum {algo} verificato: il file a bordo e' quello giusto.").format(algo=algo))
+            return True, tr("checksum {algo} OK").format(algo=algo)
         if esito is False:
-            self.log(f"✘ Checksum {algo} NON corrispondente: il file a bordo e' diverso.")
-            self.log(f"    atteso:        {atteso}")
-            self.log(f"    sull'apparato: {calcolato}")
-            return False, f"checksum {algo} non corrispondente"
+            self.log(tr("✘ Checksum {algo} NON corrispondente: il file a bordo e' diverso.").format(algo=algo))
+            self.log(tr("    atteso:        {hash}").format(hash=atteso))
+            self.log(tr("    sull'apparato: {hash}").format(hash=calcolato))
+            return False, tr("checksum {algo} non corrispondente").format(algo=algo)
 
-        self.log("⚠ Esito della verifica non riconosciuto: il checksum resta da controllare. "
-                 "Risposta dell'apparato:")
+        self.log(tr("⚠ Esito della verifica non riconosciuto: il checksum resta da controllare. "
+                    "Risposta dell'apparato:"))
         for riga in out.strip().splitlines()[:10]:
             self.log(f"    {riga}")
-        return None, "esito della verifica non riconosciuto"
+        return None, tr("esito della verifica non riconosciuto")
 
     def _manda_lento(self, comando):
         """Comando che puo' metterci minuti, come 'verify' su un'immagine IOS.
@@ -1269,8 +1412,8 @@ def comandi_ripristino(ctx: "Ctx", applied, log=None):
         return []
     if not ctx.restore:
         if log:
-            log("• Ripristino disattivato: sull'apparato resta quello che e' stato "
-                f"applicato ({', '.join(applied)}).")
+            log(tr("• Ripristino disattivato: sull'apparato resta quello che e' stato "
+                   "applicato ({comandi}).").format(comandi=", ".join(applied)))
         return []
 
     cmds = []
@@ -1298,20 +1441,22 @@ def restore_config(ctx: "Ctx", commands, log, attempts=3, delay=4):
             if rifiuto:
                 # Rifiutato una volta, lo sarebbe anche al tentativo dopo:
                 # riprovare farebbe solo perdere tempo.
-                log(f"✘ Ripristino rifiutato dall'apparato: {rifiuto}")
-                log(f"  ATTENZIONE: controlla sul dispositivo, potrebbero restare attive: "
-                    f"{', '.join(commands)}")
+                log(tr("✘ Ripristino rifiutato dall'apparato: {rifiuto}").format(rifiuto=rifiuto))
+                log(tr("  ATTENZIONE: controlla sul dispositivo, potrebbero restare attive: "
+                       "{comandi}").format(comandi=", ".join(commands)))
                 return False
-            log(f"✔ Configurazione ripristinata: {', '.join(commands)}")
+            log(tr("✔ Configurazione ripristinata: {comandi}").format(comandi=", ".join(commands)))
             return True
         except Exception as e:
             if attempt < attempts:
-                log(f"⚠ Ripristino non riuscito (tentativo {attempt}/{attempts}), "
-                    f"riprovo tra {delay}s...")
+                log(tr("⚠ Ripristino non riuscito (tentativo {tentativo}/{tentativi}), "
+                       "riprovo tra {attesa}s...").format(tentativo=attempt, tentativi=attempts, attesa=delay))
                 time.sleep(delay)
             else:
-                log(f"✘ Ripristino fallito dopo {attempts} tentativi: {friendly_error(e)}")
-                log(f"  ATTENZIONE: sul dispositivo restano attive: {', '.join(commands)}")
+                log(tr("✘ Ripristino fallito dopo {tentativi} tentativi: {errore}").format(
+                    tentativi=attempts, errore=friendly_error(e)))
+                log(tr("  ATTENZIONE: sul dispositivo restano attive: {comandi}").format(
+                    comandi=", ".join(commands)))
         finally:
             # Anche a tentativo fallito la SSH va chiusa: un enable rifiutato
             # o un comando non accettato la lascerebbero aperta, e il
@@ -1359,7 +1504,7 @@ class TransferWorker:
         # l'intestazione del file, prima di mandare i dati.
         self.file_accettato = True
         if self._cancelled:
-            raise InterruptedError("Trasferimento annullato dall'utente")
+            raise InterruptedError(tr("Trasferimento annullato dall'utente"))
 
         self._size = size
         if size and sent >= size:
@@ -1378,17 +1523,17 @@ class TransferWorker:
         pct = (sent / size * 100) if size else 0.0
         eta = (size - sent) / rate if rate > 0 and size else None
 
-        self.on_progress(pct, (
-            f"{os.path.basename(filename)} — {human_size(sent)} / {human_size(size)} "
-            f"({pct:.1f}%) — {human_size(rate)}/s — {human_time(eta)} rimanenti"
-        ))
+        self.on_progress(pct, tr(
+            "{file} — {inviati} / {totale} ({pct:.1f}%) — {velocita}/s — {tempo} rimanenti").format(
+                file=os.path.basename(filename), inviati=human_size(sent), totale=human_size(size),
+                pct=pct, velocita=human_size(rate), tempo=human_time(eta)))
 
     def cancel(self):
         self._cancelled = True
 
     # -- connessione ------------------------------------------------------
     def connect(self):
-        self.log(f"Connessione SCP a {self.host}...")
+        self.log(tr("Connessione SCP a {host}...").format(host=self.host))
         self.ssh = paramiko.SSHClient()
         self.ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         self.ssh.connect(
@@ -1403,7 +1548,7 @@ class TransferWorker:
         if transport:
             # Evita che un link instabile lasci il trasferimento appeso.
             transport.set_keepalive(30)
-        self.log(f"✔ Canale SCP aperto. Buffer: {self.buff_size // 1024} KB")
+        self.log(tr("✔ Canale SCP aperto. Buffer: {kb} KB").format(kb=self.buff_size // 1024))
 
     def _scp(self):
         return SCPClient(
@@ -1420,8 +1565,8 @@ class TransferWorker:
         Lo si accetta solo se tutti i byte erano gia' passati."""
         if not self._complete:
             return False
-        self.log(f"⚠ Il dispositivo ha chiuso la sessione a fine trasferimento "
-                 f"({type(exc).__name__}): i dati risultano trasferiti per intero.")
+        self.log(tr("⚠ Il dispositivo ha chiuso la sessione a fine trasferimento "
+                    "({errore}): i dati risultano trasferiti per intero.").format(errore=type(exc).__name__))
         return True
 
     def upload(self, local_path, remote_path):
@@ -1437,12 +1582,13 @@ class TransferWorker:
             # La chiusura puo' essere arrivata prima della conferma finale
             # dell'apparato: chi chiama lo deve sapere.
             self.senza_conferma = True
-            self.log("  Manca la conferma finale dell'apparato: per esserne certi "
-                     "serve la verifica del checksum.")
+            self.log(tr("  Manca la conferma finale dell'apparato: per esserne certi "
+                        "serve la verifica del checksum."))
         elapsed = time.time() - self._start
-        nota = " (senza conferma finale dell'apparato)" if self.senza_conferma else ""
-        self.log(f"✔ Upload completato{nota}: {remote_path} "
-                 f"in {human_time(elapsed)} ({human_size(size / max(elapsed, 1e-6))}/s)")
+        nota = tr(" (senza conferma finale dell'apparato)") if self.senza_conferma else ""
+        self.log(tr("✔ Upload completato{nota}: {percorso} in {tempo} ({velocita}/s)").format(
+            nota=nota, percorso=remote_path, tempo=human_time(elapsed),
+            velocita=human_size(size / max(elapsed, 1e-6))))
 
     def download(self, remote_path, local_path):
         """Scarica in un .part accanto alla destinazione e lo rinomina solo a
@@ -1471,7 +1617,7 @@ class TransferWorker:
         # Un file vuoto sull'apparato e' un file come un altro: conta solo che
         # il protocollo sia arrivato in fondo e che il file ci sia.
         if not os.path.exists(parziale):
-            raise IOError("Il file scaricato risulta assente.")
+            raise IOError(tr("Il file scaricato risulta assente."))
         try:
             os.replace(parziale, local_path)
         except OSError:
@@ -1480,16 +1626,17 @@ class TransferWorker:
 
         size = os.path.getsize(local_path)
         elapsed = time.time() - self._start
-        self.log(f"✔ Download completato: {local_path} ({human_size(size)}) "
-                 f"in {human_time(elapsed)} ({human_size(size / max(elapsed, 1e-6))}/s)")
+        self.log(tr("✔ Download completato: {percorso} ({dimensione}) in {tempo} ({velocita}/s)").format(
+            percorso=local_path, dimensione=human_size(size), tempo=human_time(elapsed),
+            velocita=human_size(size / max(elapsed, 1e-6))))
 
     def _remove_partial(self, local_path):
         if os.path.exists(local_path):
             try:
                 os.remove(local_path)
-                self.log("• File locale parziale rimosso.")
+                self.log(tr("• File locale parziale rimosso."))
             except OSError:
-                self.log(f"⚠ File locale parziale non rimosso: {local_path}")
+                self.log(tr("⚠ File locale parziale non rimosso: {percorso}").format(percorso=local_path))
 
     def disconnect(self):
         if self.ssh:
@@ -1562,7 +1709,7 @@ class App:
         self.free_space_var = tk.StringVar(value="")
         self.test_status_var = tk.StringVar(value="")
         self.progress_var = tk.DoubleVar(value=0.0)
-        self.status_var = tk.StringVar(value="Pronto")
+        self.status_var = tk.StringVar(value=tr("Pronto"))
 
         # --- Modalita' multi-dispositivo ---
         self.batch_operation = tk.StringVar(value="upload")
@@ -1575,7 +1722,7 @@ class App:
         self.batch_restore = tk.BooleanVar(value=True)
         self.batch_continue = tk.BooleanVar(value=True)
         self.batch_progress_var = tk.DoubleVar(value=0.0)
-        self.batch_status_var = tk.StringVar(value="Pronto")
+        self.batch_status_var = tk.StringVar(value=tr("Pronto"))
 
         # --- Stato interno ---
         self.session = None            # DeviceSession attiva (modalita' singola)
@@ -1613,11 +1760,12 @@ class App:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        self.log(intestazione(" pronto."))
+        self.log(intestazione(tr(" pronto.")))
         if self.logger.path:
-            self.log(f"Log su file: {self.logger.path}")
+            self.log(tr("Log su file: {percorso}").format(percorso=self.logger.path))
         else:
-            self.log(f"⚠ Log su file non disponibile ({LOG_DIR}): le righe restano solo nella finestra.")
+            self.log(tr("⚠ Log su file non disponibile ({cartella}): le righe restano solo nella "
+                        "finestra.").format(cartella=LOG_DIR))
 
     # ===================================================================
     # Accessori sui parametri
@@ -1653,7 +1801,7 @@ class App:
         leggibile = friendly_error(exc)
         self.log(f"{prefisso} {leggibile}", host)
         if leggibile != str(exc):
-            self.log(f"  Dettaglio: {exc}", host)
+            self.log(tr("  Dettaglio: {errore}").format(errore=exc), host)
 
     def _errore_interno(self):
         """Eccezione in un aggiornamento della finestra: va nel log su file.
@@ -1664,7 +1812,8 @@ class App:
         farebbe il giro.
         """
         traceback.print_exc()
-        self.logger.solo_su_file(f"✘ Errore interno nella finestra:\n{traceback.format_exc()}")
+        self.logger.solo_su_file(tr("✘ Errore interno nella finestra:\n{dettaglio}").format(
+            dettaglio=traceback.format_exc()))
 
     # ===================================================================
     # Costruzione GUI
@@ -1684,10 +1833,10 @@ class App:
         self.notebook = ttk.Notebook(self.paned)
         self.tab_single = ttk.Frame(self.notebook, padding=6)
         self.tab_batch = ttk.Frame(self.notebook, padding=6)
-        self.notebook.add(self.tab_single, text="  Singolo dispositivo  ")
-        self.notebook.add(self.tab_batch, text="  Multi-dispositivo  ")
+        self.notebook.add(self.tab_single, text=tr("  Singolo dispositivo  "))
+        self.notebook.add(self.tab_batch, text=tr("  Multi-dispositivo  "))
 
-        self.log_frame = ttk.LabelFrame(self.paned, text="Log", padding=4)
+        self.log_frame = ttk.LabelFrame(self.paned, text=tr("Log"), padding=4)
 
         self._build_single_tab(pad)
         self._build_batch_tab(pad)
@@ -1718,43 +1867,43 @@ class App:
 
     # -- credenziali condivise -------------------------------------------
     def _build_credentials(self, pad):
-        f = ttk.LabelFrame(self.root, text="Credenziali e parametri", padding=8)
+        f = ttk.LabelFrame(self.root, text=tr("Credenziali e parametri"), padding=8)
         f.pack(fill="x", **pad)
 
-        ttk.Label(f, text="Profilo:").grid(row=0, column=0, sticky="e", **pad)
+        ttk.Label(f, text=tr("Profilo:")).grid(row=0, column=0, sticky="e", **pad)
         self.profile_combo = ttk.Combobox(f, textvariable=self.profile_name, width=26, state="readonly")
         self.profile_combo.grid(row=0, column=1, sticky="w", **pad)
         self.profile_combo.bind("<<ComboboxSelected>>", self._load_profile)
         pf = ttk.Frame(f)
         pf.grid(row=0, column=2, columnspan=2, sticky="w", **pad)
-        ttk.Button(pf, text="Salva", width=8, command=self._save_profile).pack(side="left")
-        ttk.Button(pf, text="Elimina", width=8, command=self._delete_profile).pack(side="left", padx=(4, 0))
-        ttk.Label(pf, text="(le password non vengono salvate)", foreground="gray").pack(side="left", padx=(8, 0))
+        ttk.Button(pf, text=tr("Salva"), width=8, command=self._save_profile).pack(side="left")
+        ttk.Button(pf, text=tr("Elimina"), width=8, command=self._delete_profile).pack(side="left", padx=(4, 0))
+        ttk.Label(pf, text=tr("(le password non vengono salvate)"), foreground="gray").pack(side="left", padx=(8, 0))
 
-        ttk.Label(f, text="Username:").grid(row=1, column=0, sticky="e", **pad)
+        ttk.Label(f, text=tr("Username:")).grid(row=1, column=0, sticky="e", **pad)
         ttk.Entry(f, textvariable=self.username, width=28).grid(row=1, column=1, sticky="w", **pad)
-        ttk.Label(f, text="Password:").grid(row=1, column=2, sticky="e", **pad)
+        ttk.Label(f, text=tr("Password:")).grid(row=1, column=2, sticky="e", **pad)
         ttk.Entry(f, textvariable=self.password, show="*", width=22).grid(row=1, column=3, sticky="w", **pad)
 
-        ttk.Label(f, text="Enable PW:").grid(row=2, column=0, sticky="e", **pad)
+        ttk.Label(f, text=tr("Enable PW:")).grid(row=2, column=0, sticky="e", **pad)
         ttk.Entry(f, textvariable=self.enable_pw, show="*", width=28).grid(row=2, column=1, sticky="w", **pad)
-        ttk.Label(f, text="Device type:").grid(row=2, column=2, sticky="e", **pad)
+        ttk.Label(f, text=tr("Device type:")).grid(row=2, column=2, sticky="e", **pad)
         dt = ttk.Frame(f)
         dt.grid(row=2, column=3, sticky="w", **pad)
         self.device_combo = ttk.Combobox(dt, textvariable=self.device_type, values=DEVICE_TYPES, width=20)
         self.device_combo.pack(side="left")
         ttk.Button(dt, text="ℹ", width=3, command=self._show_device_info).pack(side="left", padx=(2, 0))
 
-        ttk.Label(f, text="File system:").grid(row=3, column=0, sticky="e", **pad)
+        ttk.Label(f, text=tr("File system:")).grid(row=3, column=0, sticky="e", **pad)
         self.fs_combo = ttk.Combobox(f, textvariable=self.remote_fs, width=26)
         self.fs_combo.grid(row=3, column=1, sticky="w", **pad)
 
         adv = ttk.Frame(f)
         adv.grid(row=3, column=2, columnspan=2, sticky="w", **pad)
-        ttk.Label(adv, text="Buffer SCP (KB):").pack(side="left")
+        ttk.Label(adv, text=tr("Buffer SCP (KB):")).pack(side="left")
         ttk.Entry(adv, textvariable=self.buff_size_kb, width=7).pack(side="left", padx=(4, 0))
         ttk.Button(adv, text="ℹ", width=3, command=self._show_buffer_info).pack(side="left", padx=(2, 8))
-        ttk.Label(adv, text="Timeout (s):").pack(side="left")
+        ttk.Label(adv, text=tr("Timeout (s):")).pack(side="left")
         ttk.Entry(adv, textvariable=self.timeout_s, width=6).pack(side="left", padx=(4, 0))
 
         self.device_hint = ttk.Label(f, text="", foreground="gray")
@@ -1766,26 +1915,26 @@ class App:
 
         conn = ttk.Frame(t)
         conn.pack(fill="x")
-        ttk.Label(conn, text="Host:").pack(side="left", **pad)
+        ttk.Label(conn, text=tr("Host:")).pack(side="left", **pad)
         ttk.Entry(conn, textvariable=self.host, width=24).pack(side="left", **pad)
-        self.test_btn = ttk.Button(conn, text="🔌  Test connessione", command=self._test_connection_click)
+        self.test_btn = ttk.Button(conn, text=tr("🔌  Test connessione"), command=self._test_connection_click)
         self.test_btn.pack(side="left", **pad)
-        self.disconnect_btn = ttk.Button(conn, text="Disconnetti", command=self._disconnect_click, state="disabled")
+        self.disconnect_btn = ttk.Button(conn, text=tr("Disconnetti"), command=self._disconnect_click, state="disabled")
         self.disconnect_btn.pack(side="left", **pad)
         self.test_status_label = ttk.Label(conn, textvariable=self.test_status_var, foreground="gray")
         self.test_status_label.pack(side="left", **pad)
 
-        op = ttk.LabelFrame(t, text="Operazione", padding=8)
+        op = ttk.LabelFrame(t, text=tr("Operazione"), padding=8)
         op.pack(fill="x", **pad)
         self.single_op = op
 
         head = ttk.Frame(op)
         head.pack(fill="x")
-        self._reg(ttk.Radiobutton(head, text="Upload", variable=self.operation, value="upload",
+        self._reg(ttk.Radiobutton(head, text=tr("Upload"), variable=self.operation, value="upload",
                                   command=self._toggle_operation)).pack(side="left", **pad)
-        self._reg(ttk.Radiobutton(head, text="Download", variable=self.operation, value="download",
+        self._reg(ttk.Radiobutton(head, text=tr("Download"), variable=self.operation, value="download",
                                   command=self._toggle_operation)).pack(side="left", **pad)
-        self._reg(ttk.Checkbutton(head, text="Ripristina configurazione alla disconnessione",
+        self._reg(ttk.Checkbutton(head, text=tr("Ripristina configurazione alla disconnessione"),
                                   variable=self.restore_after,
                                   command=self._sync_restore_flag)).pack(side="right", **pad)
 
@@ -1797,28 +1946,28 @@ class App:
         self.upload_frame = ttk.Frame(body)
         r1 = ttk.Frame(self.upload_frame)
         r1.pack(fill="x")
-        ttk.Label(r1, text="File locale:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(r1, text=tr("File locale:"), width=14, anchor="e").pack(side="left", **pad)
         self._reg(ttk.Entry(r1, textvariable=self.upload_file)).pack(side="left", fill="x", expand=True, **pad)
-        self._reg(ttk.Button(r1, text="Sfoglia...",
+        self._reg(ttk.Button(r1, text=tr("Sfoglia..."),
                              command=lambda: self._browse_file(self.upload_file))).pack(side="left", **pad)
         r2 = ttk.Frame(self.upload_frame)
         r2.pack(fill="x")
-        ttk.Label(r2, text="Nome remoto:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(r2, text=tr("Nome remoto:"), width=14, anchor="e").pack(side="left", **pad)
         self._reg(ttk.Entry(r2, textvariable=self.upload_as)).pack(side="left", fill="x", expand=True, **pad)
-        ttk.Label(r2, text="(vuoto = stesso nome del file locale)", foreground="gray").pack(side="left", **pad)
+        ttk.Label(r2, text=tr("(vuoto = stesso nome del file locale)"), foreground="gray").pack(side="left", **pad)
 
         # Download
         self.download_frame = ttk.Frame(body)
         d1 = ttk.Frame(self.download_frame)
         d1.pack(fill="x")
-        ttk.Label(d1, text="File sul dispositivo:").pack(side="left", **pad)
-        self._reg(ttk.Button(d1, text="Aggiorna elenco", command=self._refresh_listing_click)).pack(side="left", **pad)
+        ttk.Label(d1, text=tr("File sul dispositivo:")).pack(side="left", **pad)
+        self._reg(ttk.Button(d1, text=tr("Aggiorna elenco"), command=self._refresh_listing_click)).pack(side="left", **pad)
         ttk.Label(d1, textvariable=self.free_space_var, foreground="gray").pack(side="left", **pad)
 
         cols = ("nome", "dimensione", "data")
         self.file_tree = ttk.Treeview(self.download_frame, columns=cols, show="headings", height=6)
         for col, txt, w in (("nome", "Nome", 300), ("dimensione", "Dimensione", 110), ("data", "Data", 220)):
-            self.file_tree.heading(col, text=txt)
+            self.file_tree.heading(col, text=tr(txt))
             self.file_tree.column(col, width=w, anchor="w" if col == "nome" else "e")
         self.file_tree.column("data", anchor="w")
         self.file_tree.pack(fill="both", expand=True, **pad)
@@ -1826,13 +1975,13 @@ class App:
 
         d2 = ttk.Frame(self.download_frame)
         d2.pack(fill="x")
-        ttk.Label(d2, text="File remoto:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(d2, text=tr("File remoto:"), width=14, anchor="e").pack(side="left", **pad)
         self._reg(ttk.Entry(d2, textvariable=self.download_name)).pack(side="left", fill="x", expand=True, **pad)
         d3 = ttk.Frame(self.download_frame)
         d3.pack(fill="x")
-        ttk.Label(d3, text="Salva in:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(d3, text=tr("Salva in:"), width=14, anchor="e").pack(side="left", **pad)
         self._reg(ttk.Entry(d3, textvariable=self.download_dir)).pack(side="left", fill="x", expand=True, **pad)
-        self._reg(ttk.Button(d3, text="Sfoglia...",
+        self._reg(ttk.Button(d3, text=tr("Sfoglia..."),
                              command=lambda: self._browse_dir(self.download_dir))).pack(side="left", **pad)
 
         # La verifica sta fuori dai due riquadri perche' vale per entrambi:
@@ -1840,24 +1989,24 @@ class App:
         # quello sull'apparato, che si sia appena mandato o appena scaricato.
         ver = ttk.Frame(op)
         ver.pack(fill="x")
-        self._reg(ttk.Checkbutton(ver, text="Verifica il checksum",
+        self._reg(ttk.Checkbutton(ver, text=tr("Verifica il checksum"),
                                   variable=self.verify_checksum)).pack(side="left", **pad)
         self._combo_algo(ver).pack(side="left", **pad)
-        ttk.Label(ver, text="Hash atteso:").pack(side="left", **pad)
+        ttk.Label(ver, text=tr("Hash atteso:")).pack(side="left", **pad)
         campo_hash = self._reg(ttk.Entry(ver, textvariable=self.verify_hash))
         campo_hash.pack(side="left", fill="x", expand=True, **pad)
-        Tooltip(campo_hash, TOOLTIP_HASH)
+        Tooltip(campo_hash, tr(TOOLTIP_HASH))
 
-        prog = ttk.LabelFrame(t, text="Progresso", padding=4)
+        prog = ttk.LabelFrame(t, text=tr("Progresso"), padding=4)
         prog.pack(fill="x", **pad)
         ttk.Progressbar(prog, variable=self.progress_var, maximum=100).pack(fill="x", **pad)
         ttk.Label(prog, textvariable=self.status_var, anchor="w").pack(fill="x", **pad)
 
         btns = ttk.Frame(t)
         btns.pack(fill="x", **pad)
-        self.start_btn = ttk.Button(btns, text="▶  Avvia", command=self._start)
+        self.start_btn = ttk.Button(btns, text=tr("▶  Avvia"), command=self._start)
         self.start_btn.pack(side="left", **pad)
-        self.cancel_btn = ttk.Button(btns, text="✕  Annulla", command=self._cancel, state="disabled")
+        self.cancel_btn = ttk.Button(btns, text=tr("✕  Annulla"), command=self._cancel, state="disabled")
         self.cancel_btn.pack(side="left", **pad)
 
     # -- tab multi-dispositivo -------------------------------------------
@@ -1867,48 +2016,48 @@ class App:
         top = ttk.Frame(t)
         top.pack(fill="both", expand=True)
 
-        left = ttk.LabelFrame(top, text="Dispositivi (uno per riga)", padding=6)
+        left = ttk.LabelFrame(top, text=tr("Dispositivi (uno per riga)"), padding=6)
         left.pack(side="left", fill="both", expand=True, **pad)
         self.batch_hosts = scrolledtext.ScrolledText(left, height=5, width=28, wrap="none")
         self.batch_hosts.pack(fill="both", expand=True)
         hb = ttk.Frame(left)
         hb.pack(fill="x", pady=(4, 0))
-        self.import_btn = ttk.Button(hb, text="Importa da file...", command=self._import_hosts)
+        self.import_btn = ttk.Button(hb, text=tr("Importa da file..."), command=self._import_hosts)
         self.import_btn.pack(side="left")
         # Il formato del file non e' ovvio: la nota a comparsa lo spiega senza
         # costringere ad aprire la guida.
-        self.import_tip = Tooltip(self.import_btn, TOOLTIP_IMPORTA_HOST)
-        ttk.Button(hb, text="Svuota", command=lambda: self.batch_hosts.delete("1.0", tk.END)).pack(side="left", padx=(4, 0))
+        self.import_tip = Tooltip(self.import_btn, tr(TOOLTIP_IMPORTA_HOST))
+        ttk.Button(hb, text=tr("Svuota"), command=lambda: self.batch_hosts.delete("1.0", tk.END)).pack(side="left", padx=(4, 0))
 
-        right = ttk.LabelFrame(top, text="Opzioni", padding=6)
+        right = ttk.LabelFrame(top, text=tr("Opzioni"), padding=6)
         right.pack(side="left", fill="both", expand=True, **pad)
-        ttk.Checkbutton(right, text="Abilita SCP server se assente",
+        ttk.Checkbutton(right, text=tr("Abilita SCP server se assente"),
                         variable=self.batch_auto_scp).pack(anchor="w")
-        ttk.Checkbutton(right, text="Applica AAA authorization se assente",
+        ttk.Checkbutton(right, text=tr("Applica AAA authorization se assente"),
                         variable=self.batch_auto_aaa).pack(anchor="w")
-        ttk.Checkbutton(right, text="Ripristina la configurazione a fine trasferimento",
+        ttk.Checkbutton(right, text=tr("Ripristina la configurazione a fine trasferimento"),
                         variable=self.batch_restore).pack(anchor="w")
-        ttk.Checkbutton(right, text="Prosegui con gli altri dispositivi in caso di errore",
+        ttk.Checkbutton(right, text=tr("Prosegui con gli altri dispositivi in caso di errore"),
                         variable=self.batch_continue).pack(anchor="w")
         riga_verifica = ttk.Frame(right)
         riga_verifica.pack(anchor="w", fill="x")
-        ttk.Checkbutton(riga_verifica, text="Verifica il checksum",
+        ttk.Checkbutton(riga_verifica, text=tr("Verifica il checksum"),
                         variable=self.verify_checksum).pack(side="left")
         self._combo_algo(riga_verifica).pack(side="left", padx=(6, 0))
         riga_hash = ttk.Frame(right)
         riga_hash.pack(anchor="w", fill="x")
-        ttk.Label(riga_hash, text="Hash atteso:").pack(side="left")
+        ttk.Label(riga_hash, text=tr("Hash atteso:")).pack(side="left")
         campo_hash = ttk.Entry(riga_hash, textvariable=self.verify_hash)
         campo_hash.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        Tooltip(campo_hash, TOOLTIP_HASH)
+        Tooltip(campo_hash, tr(TOOLTIP_HASH))
 
-        op = ttk.LabelFrame(t, text="Operazione", padding=8)
+        op = ttk.LabelFrame(t, text=tr("Operazione"), padding=8)
         op.pack(fill="x", **pad)
         head = ttk.Frame(op)
         head.pack(fill="x")
-        ttk.Radiobutton(head, text="Upload", variable=self.batch_operation, value="upload",
+        ttk.Radiobutton(head, text=tr("Upload"), variable=self.batch_operation, value="upload",
                         command=self._toggle_batch_operation).pack(side="left", **pad)
-        ttk.Radiobutton(head, text="Download", variable=self.batch_operation, value="download",
+        ttk.Radiobutton(head, text=tr("Download"), variable=self.batch_operation, value="download",
                         command=self._toggle_batch_operation).pack(side="left", **pad)
 
         body = ttk.Frame(op)
@@ -1917,29 +2066,29 @@ class App:
         self.batch_upload_frame = ttk.Frame(body)
         b1 = ttk.Frame(self.batch_upload_frame)
         b1.pack(fill="x")
-        ttk.Label(b1, text="File locale:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(b1, text=tr("File locale:"), width=14, anchor="e").pack(side="left", **pad)
         ttk.Entry(b1, textvariable=self.batch_file).pack(side="left", fill="x", expand=True, **pad)
-        ttk.Button(b1, text="Sfoglia...",
+        ttk.Button(b1, text=tr("Sfoglia..."),
                    command=lambda: self._browse_file(self.batch_file)).pack(side="left", **pad)
         b2 = ttk.Frame(self.batch_upload_frame)
         b2.pack(fill="x")
-        ttk.Label(b2, text="Nome remoto:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(b2, text=tr("Nome remoto:"), width=14, anchor="e").pack(side="left", **pad)
         ttk.Entry(b2, textvariable=self.batch_as).pack(side="left", fill="x", expand=True, **pad)
-        ttk.Label(b2, text="(vuoto = stesso nome del file locale)", foreground="gray").pack(side="left", **pad)
+        ttk.Label(b2, text=tr("(vuoto = stesso nome del file locale)"), foreground="gray").pack(side="left", **pad)
 
         self.batch_download_frame = ttk.Frame(body)
         b3 = ttk.Frame(self.batch_download_frame)
         b3.pack(fill="x")
-        ttk.Label(b3, text="File remoto:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(b3, text=tr("File remoto:"), width=14, anchor="e").pack(side="left", **pad)
         ttk.Entry(b3, textvariable=self.batch_remote_name).pack(side="left", fill="x", expand=True, **pad)
         b4 = ttk.Frame(self.batch_download_frame)
         b4.pack(fill="x")
-        ttk.Label(b4, text="Salva in:", width=14, anchor="e").pack(side="left", **pad)
+        ttk.Label(b4, text=tr("Salva in:"), width=14, anchor="e").pack(side="left", **pad)
         ttk.Entry(b4, textvariable=self.batch_dir).pack(side="left", fill="x", expand=True, **pad)
-        ttk.Button(b4, text="Sfoglia...",
+        ttk.Button(b4, text=tr("Sfoglia..."),
                    command=lambda: self._browse_dir(self.batch_dir)).pack(side="left", **pad)
         ttk.Label(self.batch_download_frame,
-                  text="I file vengono salvati come <host>_<nomefile>.",
+                  text=tr("I file vengono salvati come <host>_<nomefile>."),
                   foreground="gray").pack(anchor="w", **pad)
 
         prog = ttk.Frame(t)
@@ -1949,17 +2098,17 @@ class App:
 
         btns = ttk.Frame(t)
         btns.pack(fill="x", **pad)
-        self.batch_start_btn = ttk.Button(btns, text="▶  Avvia coda", command=self._start_batch)
+        self.batch_start_btn = ttk.Button(btns, text=tr("▶  Avvia coda"), command=self._start_batch)
         self.batch_start_btn.pack(side="left", **pad)
-        self.batch_stop_btn = ttk.Button(btns, text="✕  Ferma", command=self._stop_batch, state="disabled")
+        self.batch_stop_btn = ttk.Button(btns, text=tr("✕  Ferma"), command=self._stop_batch, state="disabled")
         self.batch_stop_btn.pack(side="left", **pad)
 
-        res = ttk.LabelFrame(t, text="Riepilogo", padding=4)
+        res = ttk.LabelFrame(t, text=tr("Riepilogo"), padding=4)
         res.pack(fill="both", expand=True, **pad)
         cols = ("host", "esito", "dettaglio")
         self.batch_tree = ttk.Treeview(res, columns=cols, show="headings", height=4)
         for col, txt, w in (("host", "Host", 160), ("esito", "Esito", 90), ("dettaglio", "Dettaglio", 500)):
-            self.batch_tree.heading(col, text=txt)
+            self.batch_tree.heading(col, text=tr(txt))
             self.batch_tree.column(col, width=w, anchor="w")
         self.batch_tree.pack(fill="both", expand=True)
         self.batch_tree.tag_configure("ok", foreground="green")
@@ -1974,10 +2123,17 @@ class App:
         self.log_area.pack(fill="both", expand=True)
         b = ttk.Frame(f)
         b.pack(fill="x", pady=(4, 0))
-        ttk.Button(b, text="Pulisci", command=self._clear_log).pack(side="left")
-        ttk.Button(b, text="Apri cartella log", command=self._open_log_dir).pack(side="left", padx=(4, 0))
+        ttk.Button(b, text=tr("Pulisci"), command=self._clear_log).pack(side="left")
+        ttk.Button(b, text=tr("Apri cartella log"), command=self._open_log_dir).pack(side="left", padx=(4, 0))
         # A destra: riguarda tutto il programma, non solo il log.
-        ttk.Button(b, text="ℹ  Info", command=self._show_guida).pack(side="right")
+        ttk.Button(b, text=tr("ℹ  Info"), command=self._show_guida).pack(side="right")
+        # Accanto a Info, per lo stesso motivo: la lingua vale per tutto.
+        self._lingue = {tr("Automatica"): "auto", "Italiano": "it", "English": "en"}
+        self.lingua_combo = ttk.Combobox(b, values=list(self._lingue), state="readonly", width=11)
+        self.lingua_combo.set({v: k for k, v in self._lingue.items()}[carica_lingua()])
+        self.lingua_combo.bind("<<ComboboxSelected>>", self._cambia_lingua)
+        self.lingua_combo.pack(side="right", padx=(0, 8))
+        ttk.Label(b, text=tr("Lingua:")).pack(side="right", padx=(0, 4))
 
     def _size_window(self):
         """Dimensiona la finestra su quanto serve davvero.
@@ -2039,12 +2195,26 @@ class App:
 
     def _open_log_dir(self):
         if not self.logger.path:
-            messagebox.showinfo("Log", "Il log su file non e' disponibile.")
+            messagebox.showinfo(tr("Log"), tr("Il log su file non e' disponibile."))
             return
         try:
             os.startfile(LOG_DIR)  # type: ignore[attr-defined]
         except (AttributeError, OSError):
-            messagebox.showinfo("Log", f"Cartella log:\n{LOG_DIR}")
+            messagebox.showinfo(tr("Log"), tr("Cartella log:\n{cartella}").format(cartella=LOG_DIR))
+
+    def _cambia_lingua(self, _event=None):
+        """Salva la lingua scelta nella tendina. Vale dal prossimo avvio: i
+        testi si scrivono quando si costruisce la finestra, e ridisegnarla a
+        meta' di un trasferimento non vale il rischio. L'avviso e' nella
+        lingua scelta, che e' quella che chi l'ha scelta sa leggere."""
+        scelta = self._lingue[self.lingua_combo.get()]
+        if not salva_lingua(scelta):
+            messagebox.showerror(tr("Lingua"), tr("Impossibile scrivere in {file}").format(file=IMPOSTAZIONI_FILE))
+            return
+        nuova = lingua_da_usare(scelta)
+        if nuova != LINGUA:
+            messagebox.showinfo(tr("Lingua", nuova),
+                                tr("La nuova lingua vale dal prossimo avvio del programma.", nuova))
 
     def _set_transfer_enabled(self, enabled: bool):
         for widget in self._transfer_widgets:
@@ -2113,21 +2283,21 @@ class App:
         self.remote_fs.set(prof.get("remote_fs", "flash:"))
         self.buff_size_kb.set(str(prof.get("buff_kb", DEF_BUFF_KB)))
         self.timeout_s.set(str(prof.get("timeout", DEF_TIMEOUT)))
-        self.log(f"Profilo caricato: {self.profile_name.get()}")
+        self.log(tr("Profilo caricato: {nome}").format(nome=self.profile_name.get()))
 
     def _save_profile(self):
         name = self.profile_name.get().strip()
         if not name:
             name = self.host.get().strip()
         if not name:
-            messagebox.showwarning("Profilo", "Indica un nome profilo (o compila il campo Host).")
+            messagebox.showwarning(tr("Profilo"), tr("Indica un nome profilo (o compila il campo Host)."))
             return
         profiles = load_profiles()
         # La tendina dei profili non si scrive: caricato un profilo, Salva
         # finisce su quello, e senza domanda lo riscriverebbe in silenzio.
         if name in profiles and not messagebox.askyesno(
-                "Profilo", f"Il profilo '{name}' esiste gia'.\n\n"
-                           "Lo sovrascrivo con i valori attuali?"):
+                tr("Profilo"), tr("Il profilo '{nome}' esiste gia'.\n\n"
+                                  "Lo sovrascrivo con i valori attuali?").format(nome=name)):
             return
         profiles[name] = {
             "host": self.host.get().strip(),
@@ -2142,24 +2312,24 @@ class App:
         if save_profiles(profiles):
             self.profile_name.set(name)
             self._refresh_profile_list()
-            self.log(f"Profilo salvato: {name}  ({PROFILES_FILE})")
+            self.log(tr("Profilo salvato: {nome}  ({file})").format(nome=name, file=PROFILES_FILE))
         else:
-            messagebox.showerror("Profilo", f"Impossibile scrivere in {PROFILES_FILE}")
+            messagebox.showerror(tr("Profilo"), tr("Impossibile scrivere in {file}").format(file=PROFILES_FILE))
 
     def _delete_profile(self):
         name = self.profile_name.get().strip()
         profiles = load_profiles()
         if name not in profiles:
             return
-        if not messagebox.askyesno("Profilo", f"Eliminare il profilo '{name}'?"):
+        if not messagebox.askyesno(tr("Profilo"), tr("Eliminare il profilo '{nome}'?").format(nome=name)):
             return
         del profiles[name]
         if not save_profiles(profiles):
-            messagebox.showerror("Profilo", f"Impossibile scrivere in {PROFILES_FILE}")
+            messagebox.showerror(tr("Profilo"), tr("Impossibile scrivere in {file}").format(file=PROFILES_FILE))
             return
         self.profile_name.set("")
         self._refresh_profile_list()
-        self.log(f"Profilo eliminato: {name}")
+        self.log(tr("Profilo eliminato: {nome}").format(nome=name))
 
     # ===================================================================
     # Reazioni ai cambi di parametro
@@ -2171,12 +2341,13 @@ class App:
         c = self.cmds()
         self.fs_combo.configure(values=c["fs_options"])
         if not c["cli"]:
-            hint = "Modalita' generica: nessun comando CLI, nessuna verifica, solo trasferimento SCP."
+            hint = tr("Modalita' generica: nessun comando CLI, nessuna verifica, solo trasferimento SCP.")
         elif not c["scp_enable"]:
-            hint = (f"{c['label']}: verifica e abilitazione automatica dell'SCP server non "
-                    "disponibili — assicurati che sia gia' attivo.")
+            hint = tr("{piattaforma}: verifica e abilitazione automatica dell'SCP server non "
+                      "disponibili — assicurati che sia gia' attivo.").format(piattaforma=tr(c["label"]))
         else:
-            hint = f"{c['label']}: verifica e abilitazione automatica dell'SCP server supportate."
+            hint = tr("{piattaforma}: verifica e abilitazione automatica dell'SCP server "
+                      "supportate.").format(piattaforma=tr(c["label"]))
         self.device_hint.configure(text=hint)
 
     def _on_connection_param_changed(self, *_):
@@ -2192,7 +2363,7 @@ class App:
         self._connection_tested = False
         self._set_transfer_enabled(False)
         self.disconnect_btn.configure(state="disabled")
-        self._set_test_status("⚠ Parametri modificati — ripeti il test", "orange")
+        self._set_test_status(tr("⚠ Parametri modificati — ripeti il test"), "orange")
         self._file_tree_clear()
         # Chiusura e ripristino su un thread: netmiko.disconnect() puo'
         # bloccare per secondi e non deve congelare la finestra.
@@ -2214,7 +2385,8 @@ class App:
         for var, label in ((self.host, "Host"), (self.username, "Username"),
                            (self.password, "Password"), (self.remote_fs, "File system")):
             if not var.get().strip():
-                messagebox.showwarning("Campo mancante", f"Il campo '{label}' e' obbligatorio.")
+                messagebox.showwarning(tr("Campo mancante"),
+                                       tr("Il campo '{campo}' e' obbligatorio.").format(campo=label))
                 return False
         return True
 
@@ -2222,7 +2394,7 @@ class App:
         if self._closing or not self._validate_connection_fields():
             return
         self.test_btn.configure(state="disabled")
-        self._set_test_status("Connessione in corso...", "gray")
+        self._set_test_status(tr("Connessione in corso..."), "gray")
         # Un nuovo test apre un ciclo nuovo: l'esito del trasferimento
         # precedente non deve restare appeso all'icona.
         self.barra.spegni()
@@ -2234,7 +2406,7 @@ class App:
         self._busy = True
         try:
             self._teardown_session()
-            self.log(f"Test connessione a {host}...", host)
+            self.log(tr("Test connessione a {host}...").format(host=host), host)
 
             if not ctx.cmds["cli"]:
                 # Modalita' generica: verifichiamo solo che l'SSH risponda.
@@ -2248,19 +2420,19 @@ class App:
                     # paramiko lascia la SSH aperta, e sugli apparati a
                     # sessione singola occuperebbe l'unica vty.
                     probe.close()
-                self.log("✔ SSH raggiungibile (modalita' generica, nessuna verifica CLI).", host)
+                self.log(tr("✔ SSH raggiungibile (modalita' generica, nessuna verifica CLI)."), host)
             else:
                 self._open_session(ctx, initial=True)
 
             self._connection_tested = True
-            self.bridge.call(self._set_test_status, "✔ Connesso", "green")
+            self.bridge.call(self._set_test_status, tr("✔ Connesso"), "green")
             self.bridge.call(self._set_transfer_enabled, True)
             self.bridge.call(self.disconnect_btn.configure, {"state": "normal"})
 
         except Exception as e:
             self._connection_tested = False
-            self.log_errore(e, host, "✘ Test fallito:")
-            self.bridge.call(self._set_test_status, "✘ Connessione fallita", "red")
+            self.log_errore(e, host, tr("✘ Test fallito:"))
+            self.bridge.call(self._set_test_status, tr("✘ Connessione fallita"), "red")
             self.bridge.call(self._set_transfer_enabled, False)
             # Se la sessione si era aperta e a fallire sono stati i controlli
             # dopo, non deve restare appesa: "Disconnetti" e' spento, e su un
@@ -2290,7 +2462,7 @@ class App:
             return None
         raw, entries, free = self.session.listing()
         if raw:
-            self.log(f"Contenuto {ctx.fs}:\n{raw}", ctx.host)
+            self.log(tr("Contenuto {fs}:\n{elenco}").format(fs=ctx.fs, elenco=raw), ctx.host)
         self.bridge.call(self._fill_file_tree, entries, free)
         return free
 
@@ -2298,7 +2470,8 @@ class App:
         self._file_tree_clear()
         for e in entries:
             self.file_tree.insert("", tk.END, values=(e["name"], human_size(e["size"]), e["date"]))
-        self.free_space_var.set(f"Spazio libero: {human_size(free)}" if free is not None else "")
+        self.free_space_var.set(tr("Spazio libero: {spazio}").format(spazio=human_size(free))
+                                if free is not None else "")
 
     def _file_tree_clear(self):
         for item in self.file_tree.get_children():
@@ -2311,7 +2484,7 @@ class App:
 
     def _refresh_listing_click(self):
         if not self.session:
-            self.log("Nessuna sessione attiva: esegui prima il test connessione.")
+            self.log(tr("Nessuna sessione attiva: esegui prima il test connessione."))
             return
         ctx = self._session_ctx or Ctx(self)
         threading.Thread(target=lambda: self._safe(self._refresh_listing, ctx), daemon=True).start()
@@ -2358,14 +2531,14 @@ class App:
         self.disconnect_btn.configure(state="disabled")
         self._connection_tested = False
         self._set_transfer_enabled(False)
-        self._set_test_status("Disconnesso", "gray")
+        self._set_test_status(tr("Disconnesso"), "gray")
         self._file_tree_clear()
         self.free_space_var.set("")
         threading.Thread(target=self._teardown_and_log, daemon=True).start()
 
     def _teardown_and_log(self):
         self._teardown_session()
-        self.log("Sessione chiusa.")
+        self.log(tr("Sessione chiusa."))
 
     # ===================================================================
     # Trasferimento singolo
@@ -2387,14 +2560,14 @@ class App:
             # trasferimento finito, quando chi ha messo la spunta guarda la
             # riga di stato e non il log.
             messagebox.showwarning(
-                "Verifica non disponibile",
-                f"Su {c['label']} il programma non sa chiedere il checksum "
-                "all'apparato.\n\nTogli la spunta della verifica, oppure "
-                "controllalo a mano a trasferimento finito.")
+                tr("Verifica non disponibile"),
+                tr("Su {piattaforma} il programma non sa chiedere il checksum "
+                   "all'apparato.\n\nTogli la spunta della verifica, oppure "
+                   "controllalo a mano a trasferimento finito.").format(piattaforma=tr(c["label"])))
             return False
         _, problema = normalizza_hash(self.verify_hash.get(), self.verify_algo.get())
         if problema:
-            messagebox.showwarning("Hash da verificare", problema)
+            messagebox.showwarning(tr("Hash da verificare"), problema)
             return False
         return True
 
@@ -2404,21 +2577,23 @@ class App:
         if self.operation.get() == "upload":
             path = self.upload_file.get().strip()
             if not path or not os.path.isfile(path):
-                messagebox.showwarning("File mancante", "Seleziona un file locale valido.")
+                messagebox.showwarning(tr("File mancante"), tr("Seleziona un file locale valido."))
                 return False
         else:
             if not self.download_name.get().strip():
-                messagebox.showwarning("Campo mancante", "Indica il file remoto da scaricare.")
+                messagebox.showwarning(tr("Campo mancante"), tr("Indica il file remoto da scaricare."))
                 return False
             dest = self.download_dir.get().strip()
             if not dest:
-                messagebox.showwarning("Campo mancante", "Seleziona la cartella di destinazione.")
+                messagebox.showwarning(tr("Campo mancante"), tr("Seleziona la cartella di destinazione."))
                 return False
             if not os.path.isdir(dest):
-                messagebox.showwarning("Cartella non valida", f"La cartella non esiste:\n{dest}")
+                messagebox.showwarning(tr("Cartella non valida"),
+                                       tr("La cartella non esiste:\n{cartella}").format(cartella=dest))
                 return False
             if not os.access(dest, os.W_OK):
-                messagebox.showwarning("Cartella non scrivibile", f"Non hai permessi di scrittura su:\n{dest}")
+                messagebox.showwarning(tr("Cartella non scrivibile"),
+                                       tr("Non hai permessi di scrittura su:\n{cartella}").format(cartella=dest))
                 return False
         return True
 
@@ -2426,12 +2601,12 @@ class App:
         if self._closing or self._busy:
             return
         if self._batch_running:
-            messagebox.showinfo("Coda in corso",
-                                "E' in corso un'elaborazione multi-dispositivo: "
-                                "attendi che finisca oppure fermala.")
+            messagebox.showinfo(tr("Coda in corso"),
+                                tr("E' in corso un'elaborazione multi-dispositivo: "
+                                   "attendi che finisca oppure fermala."))
             return
         if not self._connection_tested:
-            messagebox.showinfo("Test richiesto", "Esegui prima il test connessione.")
+            messagebox.showinfo(tr("Test richiesto"), tr("Esegui prima il test connessione."))
             return
         if not self._validate_transfer_fields():
             return
@@ -2445,7 +2620,7 @@ class App:
         self.cancel_btn.configure(state="normal")
         self.test_btn.configure(state="disabled")
         self.disconnect_btn.configure(state="disabled")
-        self._set_progress(0.0, "In corso...")
+        self._set_progress(0.0, tr("In corso..."))
 
         self._op_thread = threading.Thread(target=self._run_transfer,
                                            args=(self._ctx_trasferimento(),), daemon=True)
@@ -2482,7 +2657,7 @@ class App:
         worker = self.worker       # letto una volta: il thread puo' azzerarlo intanto
         if worker:
             worker.cancel()
-        self.log("Annullamento richiesto...")
+        self.log(tr("Annullamento richiesto..."))
 
     def _run_transfer(self, ctx: Ctx):
         host = ctx.host
@@ -2501,8 +2676,9 @@ class App:
                 remote_path, local_name = resolve_remote_path(ctx.download_name, ctx.fs)
                 local_path = os.path.join(ctx.download_dir, local_name)
                 if os.path.exists(local_path) and not self._ask_yn(
-                        "File esistente", f"Il file esiste gia':\n{local_path}\n\nLo sovrascrivo?"):
-                    self.log("Download annullato dall'utente.", host)
+                        tr("File esistente"),
+                        tr("Il file esiste gia':\n{percorso}\n\nLo sovrascrivo?").format(percorso=local_path)):
+                    self.log(tr("Download annullato dall'utente."), host)
                     return
 
             # 1. Controllo spazio (solo upload, solo se il device lo riporta),
@@ -2513,22 +2689,23 @@ class App:
                 altro = altro_filesystem(remote_path, ctx.fs)
                 free = self.session.listing(altro)[2] if altro else self._refresh_listing(ctx)
                 if free is None:
-                    self.log("• Spazio libero non riportato dall'apparato: controllo saltato.", host)
+                    self.log(tr("• Spazio libero non riportato dall'apparato: controllo saltato."), host)
                 elif needed > free:
-                    self.log(f"✘ Spazio insufficiente: liberi {human_size(free)}, "
-                             f"necessari {human_size(needed)}.", host)
-                    if not self._ask_yn("Spazio insufficiente",
-                                        f"Sul dispositivo risultano liberi {human_size(free)} "
-                                        f"ma servono {human_size(needed)}.\n\nProcedo comunque?"):
-                        self.log("Trasferimento annullato: spazio insufficiente.", host)
+                    self.log(tr("✘ Spazio insufficiente: liberi {liberi}, necessari {necessari}.").format(
+                        liberi=human_size(free), necessari=human_size(needed)), host)
+                    if not self._ask_yn(tr("Spazio insufficiente"),
+                                        tr("Sul dispositivo risultano liberi {liberi} ma servono "
+                                           "{necessari}.\n\nProcedo comunque?").format(
+                                            liberi=human_size(free), necessari=human_size(needed))):
+                        self.log(tr("Trasferimento annullato: spazio insufficiente."), host)
                         return
                 else:
-                    self.log(f"✔ Spazio sufficiente: liberi {human_size(free)}, "
-                             f"necessari {human_size(needed)}.", host)
+                    self.log(tr("✔ Spazio sufficiente: liberi {liberi}, necessari {necessari}.").format(
+                        liberi=human_size(free), necessari=human_size(needed)), host)
 
             # 2. Chiusura della sessione CLI: il canale SSH deve restare libero
             if self.session:
-                self.log("Chiudo la sessione CLI per liberare il canale SSH...", host)
+                self.log(tr("Chiudo la sessione CLI per liberare il canale SSH..."), host)
                 self.session.close()
                 self.session = None
                 cli_chiusa = True
@@ -2543,7 +2720,7 @@ class App:
                 # Annulla (o uscita) arrivato prima che il canale SCP esistesse.
                 # Il controllo sta DOPO l'assegnazione: premuto da qui in poi,
                 # Annulla trova il worker e lo ferma lui.
-                raise InterruptedError("annullato prima di partire")
+                raise InterruptedError(tr("annullato prima di partire"))
             self.worker.connect()
 
             if is_upload:
@@ -2557,16 +2734,16 @@ class App:
 
             if self.worker.senza_conferma and not ctx.verify:
                 self.bridge.call(self._set_progress, 100.0,
-                                 "⚠ Completato senza conferma finale dell'apparato", "avviso")
+                                 tr("⚠ Completato senza conferma finale dell'apparato"), "avviso")
             else:
-                self.bridge.call(self._set_progress, 100.0, "Completato")
+                self.bridge.call(self._set_progress, 100.0, tr("Completato"))
 
         except InterruptedError:
-            self.log("Trasferimento annullato.", host)
-            self.bridge.call(self._set_progress, 0.0, "Annullato", "fermo")
+            self.log(tr("Trasferimento annullato."), host)
+            self.bridge.call(self._set_progress, 0.0, tr("Annullato"), "fermo")
         except Exception as e:
             self.log_errore(e, host)
-            self.bridge.call(self._set_progress, 0.0, "Errore", "errore")
+            self.bridge.call(self._set_progress, 0.0, tr("Errore"), "errore")
         finally:
             if self.worker:
                 # Rifiutato prima di accettare il file: niente di incompleto a
@@ -2581,8 +2758,8 @@ class App:
                 # parziale, se c'e', resta da togliere a mano: lo si scrive,
                 # perche' la domanda non ci sara'.
                 if transferred_remote:
-                    self.log("⚠ Uscita a trasferimento interrotto: sull'apparato puo' essere "
-                             f"rimasto un file incompleto, {transferred_remote}", host)
+                    self.log(tr("⚠ Uscita a trasferimento interrotto: sull'apparato puo' essere "
+                                "rimasto un file incompleto, {percorso}").format(percorso=transferred_remote), host)
             else:
                 if cli_chiusa:
                     # Riapre la sessione CLI, ma solo se era stata chiusa: un
@@ -2594,8 +2771,8 @@ class App:
                 elif transferred_remote:
                     # Nessuna sessione CLI da riaprire (modalita' generica):
                     # la domanda sul file incompleto non ci sara'.
-                    self.log("⚠ Sull'apparato puo' essere rimasto un file incompleto, "
-                             f"da togliere a mano: {transferred_remote}", host)
+                    self.log(tr("⚠ Sull'apparato puo' essere rimasto un file incompleto, "
+                                "da togliere a mano: {percorso}").format(percorso=transferred_remote), host)
                 # La verifica viene dopo: in upload il comando lo manda la
                 # sessione CLI, che durante il trasferimento era chiusa. Solo
                 # a trasferimento riuscito — su uno fallito non c'e' niente da
@@ -2612,24 +2789,25 @@ class App:
             return
         host = ctx.host
         try:
-            self.log("Riapro la sessione CLI...", host)
+            self.log(tr("Riapro la sessione CLI..."), host)
             session = DeviceSession(ctx, lambda m: self.log(m, host), self._ask_yn)
             session.connect()
             self.session = session
             self._session_ctx = ctx
 
             if partial_remote and not ctx.cmds["delete"]:
-                self.log(f"⚠ Sull'apparato puo' essere rimasto un file incompleto: {partial_remote}. "
-                         "Su questa piattaforma il programma non sa cancellarlo: va tolto a mano.", host)
+                self.log(tr("⚠ Sull'apparato puo' essere rimasto un file incompleto: {percorso}. "
+                            "Su questa piattaforma il programma non sa cancellarlo: va tolto a "
+                            "mano.").format(percorso=partial_remote), host)
             elif partial_remote:
-                if self._ask_yn("File parziale",
-                                f"Sul dispositivo potrebbe essere rimasto un file incompleto:\n"
-                                f"{partial_remote}\n\nLo rimuovo?"):
+                if self._ask_yn(tr("File parziale"),
+                                tr("Sul dispositivo potrebbe essere rimasto un file incompleto:\n"
+                                   "{percorso}\n\nLo rimuovo?").format(percorso=partial_remote)):
                     session.delete(partial_remote)
 
             self._refresh_listing(ctx)
         except Exception as e:
-            self.log_errore(e, host, "⚠ Sessione CLI non riaperta:")
+            self.log_errore(e, host, tr("⚠ Sessione CLI non riaperta:"))
             self._connection_tested = False
             # Se a fallire e' stato il listing la sessione e' aperta, ma
             # "Disconnetti" sta per spegnersi: va chiusa qui, o sugli apparati
@@ -2638,8 +2816,8 @@ class App:
                 self.session.close()
                 self.session = None
             if self._cleanup_commands(ctx):
-                self.log("  Le modifiche di configurazione applicate restano attive: "
-                         "usa 'Test connessione' e poi 'Disconnetti' per rimuoverle.", host)
+                self.log(tr("  Le modifiche di configurazione applicate restano attive: "
+                            "usa 'Test connessione' e poi 'Disconnetti' per rimuoverle."), host)
 
     def _verifica_checksum(self, ctx: Ctx, percorso):
         """Controlla il checksum del file appena trasferito (modalita' singola).
@@ -2654,30 +2832,31 @@ class App:
         """
         if not ctx.verify:
             return
-        non_fatta = "⚠ Completato — checksum non verificato"
+        non_fatta = tr("⚠ Completato — checksum non verificato")
         try:
             if ctx.operation == "download":
                 esito, dettaglio = verifica_locale(percorso, ctx.verify_hash, ctx.verify_algo,
                                                    lambda m: self.log(m, ctx.host))
             elif not self.session:
-                self.log("⚠ Checksum non verificato: la sessione CLI non e' disponibile.", ctx.host)
+                self.log(tr("⚠ Checksum non verificato: la sessione CLI non e' disponibile."), ctx.host)
                 self.bridge.call(self._set_progress, 100.0, non_fatta, "avviso")
                 return
             else:
                 esito, dettaglio = self.session.verifica(percorso, ctx.verify_hash, ctx.verify_algo)
         except Exception as e:
-            self.log_errore(e, ctx.host, "⚠ Verifica del checksum non riuscita:")
+            self.log_errore(e, ctx.host, tr("⚠ Verifica del checksum non riuscita:"))
             self.bridge.call(self._set_progress, 100.0, non_fatta, "avviso")
             return
         if esito is False:
             # Il file e' arrivato, ma non e' quello giusto: la finestra non
             # puo' restare su "Completato" come se niente fosse.
             self.bridge.call(self._set_progress, 100.0,
-                             "Trasferito, ma il checksum NON corrisponde", "errore")
+                             tr("Trasferito, ma il checksum NON corrisponde"), "errore")
         elif esito is None:
-            self.bridge.call(self._set_progress, 100.0, f"⚠ Completato — {dettaglio}", "avviso")
+            self.bridge.call(self._set_progress, 100.0,
+                             tr("⚠ Completato — {dettaglio}").format(dettaglio=dettaglio), "avviso")
         else:
-            self.bridge.call(self._set_progress, 100.0, f"Completato — {dettaglio}")
+            self.bridge.call(self._set_progress, 100.0, tr("Completato — {dettaglio}").format(dettaglio=dettaglio))
 
     def _finish_transfer_ui(self):
         self._cambi_durante_operazione()
@@ -2686,11 +2865,11 @@ class App:
         if self._connection_tested:
             self._set_transfer_enabled(True)
             self.disconnect_btn.configure(state="normal")
-            self._set_test_status("✔ Connesso — pronto per un altro trasferimento", "green")
+            self._set_test_status(tr("✔ Connesso — pronto per un altro trasferimento"), "green")
         else:
             self._set_transfer_enabled(False)
             self.disconnect_btn.configure(state="disabled")
-            self._set_test_status("⚠ Ripeti il test connessione", "orange")
+            self._set_test_status(tr("⚠ Ripeti il test connessione"), "orange")
 
     # ===================================================================
     # Coda multi-dispositivo
@@ -2708,45 +2887,48 @@ class App:
         return hosts
 
     def _import_hosts(self):
-        path = filedialog.askopenfilename(title="Importa elenco host",
-                                          filetypes=[("File di testo", "*.txt *.csv"), ("Tutti i file", "*.*")])
+        path = filedialog.askopenfilename(title=tr("Importa elenco host"),
+                                          filetypes=[(tr("File di testo"), "*.txt *.csv"),
+                                                     (tr("Tutti i file"), "*.*")])
         if not path:
             return
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
                 content = fh.read()
         except OSError as e:
-            messagebox.showerror("Importazione", f"Impossibile leggere il file:\n{e}")
+            messagebox.showerror(tr("Importazione"), tr("Impossibile leggere il file:\n{errore}").format(errore=e))
             return
         self.batch_hosts.insert(tk.END, ("\n" if self.batch_hosts.get("1.0", tk.END).strip() else "") + content.strip())
-        self.log(f"Elenco host importato da {path}")
+        self.log(tr("Elenco host importato da {file}").format(file=path))
 
     def _validate_batch(self) -> bool:
         if not self._batch_host_list():
-            messagebox.showwarning("Nessun dispositivo", "Inserisci almeno un host.")
+            messagebox.showwarning(tr("Nessun dispositivo"), tr("Inserisci almeno un host."))
             return False
         if not self.username.get().strip() or not self.password.get().strip():
-            messagebox.showwarning("Credenziali", "Username e password sono obbligatori.")
+            messagebox.showwarning(tr("Credenziali"), tr("Username e password sono obbligatori."))
             return False
         if not self.remote_fs.get().strip():
-            messagebox.showwarning("Campo mancante", "Il campo 'File system' e' obbligatorio.")
+            messagebox.showwarning(tr("Campo mancante"),
+                                   tr("Il campo '{campo}' e' obbligatorio.").format(campo="File system"))
             return False
         if not self._validate_verify_fields(self.batch_operation.get()):
             return False
         if self.batch_operation.get() == "upload":
             if not os.path.isfile(self.batch_file.get().strip()):
-                messagebox.showwarning("File mancante", "Seleziona un file locale valido.")
+                messagebox.showwarning(tr("File mancante"), tr("Seleziona un file locale valido."))
                 return False
         else:
             if not self.batch_remote_name.get().strip():
-                messagebox.showwarning("Campo mancante", "Indica il file remoto da scaricare.")
+                messagebox.showwarning(tr("Campo mancante"), tr("Indica il file remoto da scaricare."))
                 return False
             dest = self.batch_dir.get().strip()
             if not os.path.isdir(dest):
-                messagebox.showwarning("Cartella non valida", "Seleziona una cartella di destinazione valida.")
+                messagebox.showwarning(tr("Cartella non valida"), tr("Seleziona una cartella di destinazione valida."))
                 return False
             if not os.access(dest, os.W_OK):
-                messagebox.showwarning("Cartella non scrivibile", f"Non hai permessi di scrittura su:\n{dest}")
+                messagebox.showwarning(tr("Cartella non scrivibile"),
+                                       tr("Non hai permessi di scrittura su:\n{cartella}").format(cartella=dest))
                 return False
             # In coda nessuno puo' rispondere a meta' giro: la domanda sui file
             # di un giro precedente si fa adesso, una volta per tutti.
@@ -2754,9 +2936,10 @@ class App:
             esistenti = [nome_in_coda(h, nome) for h in self._batch_host_list()
                          if os.path.exists(os.path.join(dest, nome_in_coda(h, nome)))]
             if esistenti and not messagebox.askyesno(
-                    "File esistenti",
-                    f"In {dest} ci sono gia' {len(esistenti)} file con il nome che avrebbero "
-                    f"quelli scaricati (per esempio {esistenti[0]}).\n\nLi sovrascrivo?"):
+                    tr("File esistenti"),
+                    tr("In {cartella} ci sono gia' {quanti} file con il nome che avrebbero quelli "
+                       "scaricati (per esempio {esempio}).\n\nLi sovrascrivo?").format(
+                        cartella=dest, quanti=len(esistenti), esempio=esistenti[0])):
                 return False
         return True
 
@@ -2764,9 +2947,9 @@ class App:
         if self._closing or self._batch_running:
             return
         if self._busy:
-            messagebox.showinfo("Trasferimento in corso",
-                                "E' in corso un trasferimento su singolo dispositivo: "
-                                "attendi che finisca oppure annullalo.")
+            messagebox.showinfo(tr("Trasferimento in corso"),
+                                tr("E' in corso un trasferimento su singolo dispositivo: "
+                                   "attendi che finisca oppure annullalo."))
             return
         if not self._validate_batch():
             return
@@ -2797,8 +2980,8 @@ class App:
         worker = self.worker       # letto una volta: il thread puo' azzerarlo intanto
         if worker:
             worker.cancel()
-        self.log("Interruzione richiesta: annullo il trasferimento in corso e salto "
-                 "gli apparati rimanenti.")
+        self.log(tr("Interruzione richiesta: annullo il trasferimento in corso e salto "
+                    "gli apparati rimanenti."))
 
     def _set_batch_progress(self, pct):
         """Avanzamento della coda: barra nella scheda e icona nella barra
@@ -2814,9 +2997,9 @@ class App:
         che c'e' qualcosa da controllare nel Riepilogo. Gialla se non ci sono
         errori ma qualche riga e' in ATTENZIONE; verde solo se tutto e' OK.
         """
-        testo = f"Terminato: {ok_count}/{total} completati"
+        testo = tr("Terminato: {ok}/{totale} completati").format(ok=ok_count, totale=total)
         if avvisi:
-            testo += f", {avvisi} da controllare"
+            testo += tr(", {avvisi} da controllare").format(avvisi=avvisi)
         self.batch_status_var.set(testo)
         self.batch_start_btn.configure(state="normal")
         self.batch_stop_btn.configure(state="disabled")
@@ -2839,32 +3022,34 @@ class App:
         total = len(hosts)
         ok_count = 0
         avvisi = 0
-        self.log(f"=== Coda avviata su {total} dispositivi ===")
+        self.log(tr("=== Coda avviata su {totale} dispositivi ===").format(totale=total))
 
         for idx, host in enumerate(hosts, 1):
             if self._batch_stop:
-                self.log("=== Coda interrotta dall'utente ===")
+                self.log(tr("=== Coda interrotta dall'utente ==="))
                 for remaining in hosts[idx - 1:]:
-                    self.bridge.call(self._batch_row, remaining, "saltato", "coda interrotta", "err")
+                    self.bridge.call(self._batch_row, remaining, tr("saltato"), tr("coda interrotta"), "err")
                 break
 
-            self.bridge.call(self._batch_row, host, "in corso", "", "run")
+            self.bridge.call(self._batch_row, host, tr("in corso"), "", "run")
             self.bridge.call(self.batch_status_var.set, f"[{idx}/{total}] {host}")
             stato, detail = self._process_host(ctx.with_host(host))
             ok_count += stato == "OK"
             avvisi += stato == "ATTENZIONE"
             tag = {"OK": "ok", "ATTENZIONE": "warn"}.get(stato, "err")
-            self.bridge.call(self._batch_row, host, stato, detail, tag)
+            # Lo stato si traduce solo a video: qui sopra e' un valore da confrontare.
+            self.bridge.call(self._batch_row, host, tr(stato), detail, tag)
             self.bridge.call(self._set_batch_progress, idx / total * 100)
 
             if stato == "ERRORE" and not ctx.continue_on_error:
-                self.log("=== Coda fermata al primo errore ===")
+                self.log(tr("=== Coda fermata al primo errore ==="))
                 for remaining in hosts[idx:]:
-                    self.bridge.call(self._batch_row, remaining, "saltato", "coda fermata", "err")
+                    self.bridge.call(self._batch_row, remaining, tr("saltato"), tr("coda fermata"), "err")
                 break
 
-        da_controllare = f", {avvisi} da controllare" if avvisi else ""
-        self.log(f"=== Coda terminata: {ok_count}/{total} completati{da_controllare} ===")
+        da_controllare = tr(", {avvisi} da controllare").format(avvisi=avvisi) if avvisi else ""
+        self.log(tr("=== Coda terminata: {ok}/{totale} completati{avvisi} ===").format(
+            ok=ok_count, totale=total, avvisi=da_controllare))
         self._batch_running = False
         self.bridge.call(self._fine_coda, ok_count, total, avvisi)
 
@@ -2887,7 +3072,7 @@ class App:
         finally:
             ripristinato = restore_config(ctx, comandi_ripristino(ctx, applied, log), log)
         if not ripristinato:
-            dettaglio += " — ripristino della configurazione FALLITO"
+            dettaglio += tr(" — ripristino della configurazione FALLITO")
             if stato == "OK":
                 stato = "ATTENZIONE"
         return stato, dettaglio
@@ -2925,10 +3110,10 @@ class App:
                     # puo' indicare diverso da quello del campo File system
                     _, _, free = session.listing(altro_filesystem(remote_path, ctx.fs))
                     if free is None:
-                        log("• Spazio libero non riportato dall'apparato: controllo saltato.")
+                        log(tr("• Spazio libero non riportato dall'apparato: controllo saltato."))
                     elif needed > free:
-                        return "ERRORE", (f"spazio insufficiente: liberi {human_size(free)}, "
-                                          f"necessari {human_size(needed)}")
+                        return "ERRORE", tr("spazio insufficiente: liberi {liberi}, necessari {necessari}").format(
+                            liberi=human_size(free), necessari=human_size(needed))
 
                 session.close()
                 session = None
@@ -2944,7 +3129,7 @@ class App:
                 # Il trasferimento non deve nemmeno partire. Il controllo sta
                 # DOPO l'assegnazione: premuto da qui in poi, Ferma trova il
                 # worker e lo annulla lui.
-                raise InterruptedError("coda fermata")
+                raise InterruptedError(tr("coda fermata"))
             worker.connect()
 
             if is_upload:
@@ -2956,8 +3141,8 @@ class App:
 
             if not ctx.verify:
                 if worker.senza_conferma:
-                    return "ATTENZIONE", "completato senza conferma finale dell'apparato"
-                return "OK", "completato"
+                    return "ATTENZIONE", tr("completato senza conferma finale dell'apparato")
+                return "OK", tr("completato")
 
             # In upload il checksum lo chiede la sessione CLI, e le due non
             # stanno mai aperte insieme: prima si chiude il canale SCP.
@@ -2970,11 +3155,11 @@ class App:
                     esito, dettaglio = verifica_locale(local_path, ctx.verify_hash,
                                                        ctx.verify_algo, log)
                 except OSError as e:
-                    log(f"⚠ Verifica del checksum non riuscita: {friendly_error(e)}")
-                    return "ATTENZIONE", "completato, checksum non verificato"
+                    log(tr("⚠ Verifica del checksum non riuscita: {errore}").format(errore=friendly_error(e)))
+                    return "ATTENZIONE", tr("completato, checksum non verificato")
             elif not cmds["cli"]:
-                log("• Verifica del checksum non possibile: modalita' senza sessione CLI.")
-                return "ATTENZIONE", "completato, checksum non verificato"
+                log(tr("• Verifica del checksum non possibile: modalita' senza sessione CLI."))
+                return "ATTENZIONE", tr("completato, checksum non verificato")
             else:
                 try:
                     session = DeviceSession(ctx, log, decide)
@@ -2984,18 +3169,18 @@ class App:
                     # Il file e' passato: a non riuscire e' stata la verifica.
                     # Dirlo nel Riepilogo senza spacciarlo per un trasferimento
                     # fallito, che sarebbe falso, ne' per uno verificato.
-                    log(f"⚠ Verifica del checksum non riuscita: {friendly_error(e)}")
-                    return "ATTENZIONE", "completato, checksum non verificato"
+                    log(tr("⚠ Verifica del checksum non riuscita: {errore}").format(errore=friendly_error(e)))
+                    return "ATTENZIONE", tr("completato, checksum non verificato")
 
             if esito is False:
                 return "ERRORE", dettaglio
             if esito is None:
                 # "Non lo so" non e' un OK: fino alla 5.2.5 la riga era verde.
-                return "ATTENZIONE", f"completato — {dettaglio}"
-            return "OK", f"completato — {dettaglio}"
+                return "ATTENZIONE", tr("completato — {dettaglio}").format(dettaglio=dettaglio)
+            return "OK", tr("completato — {dettaglio}").format(dettaglio=dettaglio)
 
         except InterruptedError:
-            dettaglio = "annullato dall'utente"
+            dettaglio = tr("annullato dall'utente")
         except Exception as e:
             dettaglio = friendly_error(e)
         finally:
@@ -3008,8 +3193,9 @@ class App:
                 session.close()
         # Qui si arriva solo da un trasferimento fallito o annullato.
         if parziale:
-            log(f"⚠ Sull'apparato puo' essere rimasto un file incompleto, da togliere a mano: {parziale}")
-            dettaglio += f" — possibile file incompleto a bordo: {parziale}"
+            log(tr("⚠ Sull'apparato puo' essere rimasto un file incompleto, "
+                   "da togliere a mano: {percorso}").format(percorso=parziale))
+            dettaglio += tr(" — possibile file incompleto a bordo: {percorso}").format(percorso=parziale)
         return "ERRORE", dettaglio
 
     # ===================================================================
@@ -3062,12 +3248,12 @@ class App:
     # Le due schede sfogliano le stesse cose con le stesse finestre: cambia
     # solo la variabile in cui finisce il percorso.
     def _browse_file(self, var: tk.StringVar):
-        path = filedialog.askopenfilename(title="Seleziona il file da caricare")
+        path = filedialog.askopenfilename(title=tr("Seleziona il file da caricare"))
         if path:
             var.set(path)
 
     def _browse_dir(self, var: tk.StringVar):
-        path = filedialog.askdirectory(title="Cartella di destinazione")
+        path = filedialog.askdirectory(title=tr("Cartella di destinazione"))
         if path:
             var.set(path)
 
@@ -3095,9 +3281,9 @@ class App:
         barra = ttk.Frame(win)
         barra.pack(pady=(0, 10))
         if link:
-            ttk.Button(barra, text="Apri il link nel browser",
+            ttk.Button(barra, text=tr("Apri il link nel browser"),
                        command=lambda: webbrowser.open(link)).pack(side="left", padx=(0, 6))
-        ttk.Button(barra, text="Chiudi", command=win.destroy).pack(side="left")
+        ttk.Button(barra, text=tr("Chiudi"), command=win.destroy).pack(side="left")
         win.bind("<Escape>", lambda _e: win.destroy())
 
         try:
@@ -3111,88 +3297,21 @@ class App:
         testo = guida_text()
         if not testo.strip():
             messagebox.showinfo(
-                "Info",
-                "Il file GUIDA.txt non e' stato trovato:\n"
-                f"{resource_path(GUIDA_NAME)}\n\n"
-                "Se stai usando l'eseguibile, ricompilalo: e' il .bat di "
-                "compilazione a includere la guida dentro l'exe.")
+                tr("Info"),
+                tr("Il file {nome} non e' stato trovato:\n{percorso}\n\n"
+                   "Se stai usando l'eseguibile, ricompilalo: e' il .bat di "
+                   "compilazione a includere la guida dentro l'exe.").format(
+                    nome=tr(GUIDA_NAME), percorso=resource_path(tr(GUIDA_NAME))))
             return None
         return self._finestra_testo(intestazione(" - Info"), testo,
                                     larghezza=84, altezza=34, ridimensionabile=True)
 
     def _show_device_info(self):
-        return self._finestra_testo("Device type", DEVICE_TYPE_INFO,
+        return self._finestra_testo("Device type", tr(DEVICE_TYPE_INFO),
                                     altezza=32, link=NETMIKO_PLATFORMS_URL)
 
     def _show_buffer_info(self):
-        return self._finestra_testo("Ottimizzazione SCP su Cisco", """OTTIMIZZAZIONE VELOCITA' SCP
-============================
-
-Il campo "Buffer SCP (KB)" controlla quanti dati il client invia per ogni
-operazione. Il valore deve essere uguale o inferiore alla window SSH/TCP
-configurata sullo switch, altrimenti non ha effetto.
-
-
-CHE VALORE METTERE NEL CAMPO BUFFER
--------------------------------------
-
-  Config sullo switch                       -> Buffer da impostare
-  -----------------------------------------------------------------
-  Nessuna modifica (default di fabbrica)    -> 128
-  ip tcp window-size 65535                  ->  64
-  ip ssh window-size 65535                  ->  64
-    + ip tcp window-size 65535
-  ip ssh bulk-mode 131072                   -> 128
-  ip ssh bulk-mode 262144                   -> 256
-  ip ssh bulk-mode 524288                   -> 512
-
-  Regola: buffer <= window dello switch.
-  Nel dubbio 128 va bene per la maggior parte dei casi.
-
-
-COME OTTIMIZZARE LATO SWITCH
-------------------------------
-
-1) IOS-XE 17.2.1 e superiori (C9200, C9300, ecc.)
-   Singolo comando, il piu' efficace:
-
-   switch(config)# ip ssh bulk-mode 131072
-
-   Valori: 131072 - 1073741824 (128 KB - 1 GB)
-   Da IOS-XE 17.10.1 e' abilitato di default a 128 KB.
-
-2) IOS-XE 16.6.1 - 17.2.0 e IOS classic 15.x
-   Due comandi accoppiati (devono corrispondere):
-
-   switch(config)# ip ssh window-size 65535
-   switch(config)# ip tcp window-size 65535
-
-   Default: ~4128 bytes. Portarli a 65535 migliora sensibilmente.
-
-
-COME VERIFICARE LA CONFIG ATTUALE
------------------------------------
-
-   switch# show run all | include tcp window
-   switch# show run all | include ssh window
-   switch# show run all | include ssh bulk
-
-
-NOTA SULLA AAA AUTHORIZATION
-------------------------------
-SCP richiede che sullo switch sia configurato:
-
-   aaa new-model
-   aaa authentication login default local
-   aaa authorization exec default local
-   username <utente> privilege 15 secret <password>
-
-Senza "aaa authorization exec default local" SCP dara' errore
-"Privilege denied".
-
-Il programma verifica e offre di configurare automaticamente
-"aaa authorization exec default local" durante il test.
-""")
+        return self._finestra_testo(tr("Ottimizzazione SCP su Cisco"), tr(BUFFER_INFO))
 
     # ===================================================================
     # Chiusura
@@ -3203,8 +3322,8 @@ Il programma verifica e offre di configurare automaticamente
 
         in_corso = self._busy or self._batch_running
         if in_corso:
-            if not messagebox.askyesno("Operazione in corso",
-                                       "C'e' un'operazione in corso. Vuoi uscire comunque?"):
+            if not messagebox.askyesno(tr("Operazione in corso"),
+                                       tr("C'e' un'operazione in corso. Vuoi uscire comunque?")):
                 return
             self._batch_stop = True
             self._annulla = True
@@ -3221,9 +3340,9 @@ Il programma verifica e offre di configurare automaticamente
         # fermi, ripristina, e solo alla fine chiude la finestra.
         self._closing = True
         if in_corso:
-            self.log("Uscita: aspetto che l'operazione in corso si fermi...")
+            self.log(tr("Uscita: aspetto che l'operazione in corso si fermi..."))
         if cleanup:
-            self.log("Ripristino della configurazione prima di uscire...")
+            self.log(tr("Ripristino della configurazione prima di uscire..."))
         threading.Thread(target=self._close_thread, daemon=True).start()
 
     def _close_thread(self):
@@ -3254,6 +3373,530 @@ Il programma verifica e offre di configurare automaticamente
 
     def run(self):
         self.root.mainloop()
+
+
+# ---------------------------------------------------------------------------
+# Traduzioni inglesi dei testi che passano da tr(), nell'ordine in cui
+# compaiono nel sorgente. La chiave e' la frase italiana com'e' scritta nel
+# codice, segnaposto compresi: cambiata la frase, va cambiata anche qui.
+# test-logica trova sia le frasi senza traduzione sia le traduzioni rimaste
+# senza frase.
+# ---------------------------------------------------------------------------
+INGLESE = {
+    GUIDA_NAME: "GUIDE.txt",
+
+    # -- verifica del checksum e hash incollato ------------------------------
+    "Verifica del checksum {algo} sulla copia scaricata...":
+        "Verifying the {algo} checksum of the downloaded copy...",
+    "✔ Checksum {algo} verificato: la copia scaricata e' quella giusta.":
+        "✔ {algo} checksum verified: the downloaded copy is the right one.",
+    "checksum {algo} OK": "{algo} checksum OK",
+    "✘ Checksum {algo} NON corrispondente: la copia scaricata e' diversa.":
+        "✘ {algo} checksum does NOT match: the downloaded copy is different.",
+    "    atteso:    {hash}": "    expected: {hash}",
+    "    calcolato: {hash}": "    computed: {hash}",
+    "checksum {algo} non corrispondente": "{algo} checksum mismatch",
+    "Incolla l'hash che il vendor pubblica accanto al file, oppure togli la spunta della verifica.":
+        "Paste the hash the vendor publishes next to the file, or untick the verification.",
+    "Un hash contiene solo cifre e lettere dalla A alla F. Qui dentro c'e' anche: {caratteri}":
+        "A hash contains only digits and the letters A to F. This one also contains: {caratteri}",
+    "Un hash {algo} e' lungo {lunghezza} caratteri, questo ne ha {questo}.":
+        "An {algo} hash is {lunghezza} characters long, this one has {questo}.",
+    " Sembra un {altro}: cambia la tendina accanto alla spunta.":
+        " It looks like an {altro}: change the drop-down next to the checkbox.",
+
+    # -- errori tradotti per il tecnico -------------------------------------
+    "Errore sul PC, non sul dispositivo ({errore}){dove}":
+        "Error on the PC, not on the device ({errore}){dove}",
+    "Autenticazione fallita: username, password o enable password errati.":
+        "Authentication failed: wrong username, password or enable password.",
+    "Timeout: il dispositivo non risponde. Verifica indirizzo, raggiungibilita' e che SSH sia attivo.":
+        "Timeout: the device is not responding. Check the address, reachability and that SSH is enabled.",
+    "Connessione rifiutata: SSH non e' in ascolto su quella porta.":
+        "Connection refused: SSH is not listening on that port.",
+    "Host irraggiungibile o nome non risolvibile.":
+        "Host unreachable or name cannot be resolved.",
+    "Il dispositivo risponde ma il 'Device type' selezionato non sembra corretto.":
+        "The device responds, but the selected 'Device type' does not seem right.",
+    "Privilege denied: sul dispositivo manca 'aaa authorization exec default local' "
+    "oppure l'utente non ha privilegio 15.":
+        "Privilege denied: the device is missing 'aaa authorization exec default local', "
+        "or the user does not have privilege 15.",
+    "File non trovato sul dispositivo: controlla nome e filesystem.":
+        "File not found on the device: check the name and the file system.",
+    "Spazio insufficiente sul filesystem del dispositivo.":
+        "Not enough space on the device's file system.",
+    "Connessione chiusa dal dispositivo: possibile limite di sessioni SSH contemporanee o timeout della vty.":
+        "Connection closed by the device: possibly a limit on concurrent SSH sessions or a vty timeout.",
+
+    # -- note e finestre informative ----------------------------------------
+    TOOLTIP_IMPORTA_HOST: """File format: plain text, one host per line.
+
+    # lines starting with # are comments
+    10.0.0.1
+    10.0.0.2
+    sw-core-01.company.local
+
+Empty lines and repeated hosts are ignored.
+Each line is taken as a whole: no comma-separated columns.
+Do NOT put username and password in the file: the fields above apply.
+The imported content is added to what is already there, it does not replace it.""",
+    TOOLTIP_HASH: """The hash the vendor publishes next to the file, on the page you
+downloaded it from. Paste it here as it is: spaces and line breaks
+are removed automatically.
+
+On upload, once the transfer is over, the program passes it to the
+device with 'verify /<algorithm>', and the device says whether the
+file it holds really has that hash. On download the program computes
+the hash itself, on the copy saved on the PC.
+
+The algorithm in the drop-down must match the pasted hash:
+md5 is 32 characters, sha512 is 128.""",
+    DEVICE_TYPE_INFO: """DEVICE TYPE
+===========
+
+Tells netmiko how to talk to the device: which prompt to expect, how to
+enter enable mode, which commands list the files. It has nothing to do
+with the SCP transfer itself, which is the same on every platform.
+
+
+WHAT IS IN THE DROP-DOWN
+------------------------
+
+  cisco_ios, cisco_xe, cisco_nxos, cisco_asa
+      automatic check and enabling of the SCP server, file listing,
+      configuration restore. On cisco_ios and cisco_xe also the check
+      of the AAA authorization.
+
+  huawei, huawei_vrpv8, hp_procurve, hp_comware, aruba_osswitch,
+  juniper_junos, linux
+      file listing and transfer, NO configuration commands: the SCP
+      server must already be enabled. This is deliberate: sending an
+      unverified command to a production device costs more than a
+      skipped check.
+
+  generic
+      no CLI commands, only the SCP transfer.
+
+
+FULL LIST OF DEVICE TYPES
+-------------------------
+
+The drop-down lists only the platforms tested with this program.
+netmiko supports many more: for the full list go to
+
+    {url}
+
+The field is editable, so a device type from that list can be typed in
+by hand. Note, though: a device type that is not in the drop-down is
+handled as "generic", that is SCP transfer only, with no CLI commands
+and no file listing.
+""".format(url=NETMIKO_PLATFORMS_URL),
+    BUFFER_INFO: """SCP SPEED TUNING
+================
+
+The "SCP buffer (KB)" field sets how much data the client sends in each
+operation. The value must be equal to or lower than the SSH/TCP window
+configured on the switch, otherwise it has no effect.
+
+
+WHAT VALUE TO PUT IN THE BUFFER FIELD
+-------------------------------------
+
+  Switch config                             -> Buffer to set
+  -----------------------------------------------------------------
+  No change (factory default)               -> 128
+  ip tcp window-size 65535                  ->  64
+  ip ssh window-size 65535                  ->  64
+    + ip tcp window-size 65535
+  ip ssh bulk-mode 131072                   -> 128
+  ip ssh bulk-mode 262144                   -> 256
+  ip ssh bulk-mode 524288                   -> 512
+
+  Rule: buffer <= switch window.
+  When in doubt, 128 is fine in most cases.
+
+
+HOW TO TUNE THE SWITCH SIDE
+---------------------------
+
+1) IOS-XE 17.2.1 and later (C9200, C9300, etc.)
+   A single command, the most effective:
+
+   switch(config)# ip ssh bulk-mode 131072
+
+   Values: 131072 - 1073741824 (128 KB - 1 GB)
+   From IOS-XE 17.10.1 it is enabled by default at 128 KB.
+
+2) IOS-XE 16.6.1 - 17.2.0 and classic IOS 15.x
+   Two paired commands (they must match):
+
+   switch(config)# ip ssh window-size 65535
+   switch(config)# ip tcp window-size 65535
+
+   Default: ~4128 bytes. Raising them to 65535 helps noticeably.
+
+
+HOW TO CHECK THE CURRENT CONFIG
+-------------------------------
+
+   switch# show run all | include tcp window
+   switch# show run all | include ssh window
+   switch# show run all | include ssh bulk
+
+
+NOTE ON AAA AUTHORIZATION
+-------------------------
+SCP needs the switch to have:
+
+   aaa new-model
+   aaa authentication login default local
+   aaa authorization exec default local
+   username <user> privilege 15 secret <password>
+
+Without "aaa authorization exec default local" SCP fails with
+"Privilege denied".
+
+The program checks for it during the test and offers to configure
+"aaa authorization exec default local" automatically.
+""",
+
+    # -- log su file --------------------------------------------------------
+    "⚠ Log su file interrotto ({errore}): da qui in poi le righe restano solo nella finestra.":
+        "⚠ File logging stopped ({errore}): from now on lines stay only in the window.",
+
+    # -- sessione CLI: SCP server, AAA, rimozione, verifica -----------------
+    "✔ Connessione SSH OK, enable mode OK.": "✔ SSH connection OK, enable mode OK.",
+    "✔ Connessione SSH OK.": "✔ SSH connection OK.",
+    "• Verifica SCP server non disponibile su questa piattaforma: assicurati che sia attivo.":
+        "• SCP server check not available on this platform: make sure it is enabled.",
+    "✔ SCP server attivo.": "✔ SCP server enabled.",
+    "⚠ SCP server NON attivo.": "⚠ SCP server NOT enabled.",
+    "  Abilitazione automatica non supportata: configuralo a mano.":
+        "  Automatic enabling not supported: configure it by hand.",
+    "Il server SCP non e' attivo sul dispositivo.\nVuoi abilitarlo ora?":
+        "The SCP server is not enabled on the device.\nEnable it now?",
+    "✘ L'apparato ha rifiutato l'abilitazione dell'SCP server: {rifiuto}":
+        "✘ The device refused to enable the SCP server: {rifiuto}",
+    "✔ SCP server abilitato ({comandi}).": "✔ SCP server enabled ({comandi}).",
+    "SCP server non abilitato: i trasferimenti probabilmente falliranno.":
+        "SCP server not enabled: transfers will probably fail.",
+    "⚠ 'aaa new-model' non configurato: SCP potrebbe dare 'Privilege denied'.":
+        "⚠ 'aaa new-model' not configured: SCP may fail with 'Privilege denied'.",
+    "  Da configurare a mano sull'apparato:": "  To be configured by hand on the device:",
+    "⚠ 'aaa authorization exec' non configurato: necessario per SCP.":
+        "⚠ 'aaa authorization exec' not configured: SCP needs it.",
+    "SCP richiede '{comando}' per funzionare.\n\nVuoi applicarla ora?\n"
+    "(Verra' rimossa alla disconnessione, se il ripristino e' attivo)":
+        "SCP needs '{comando}' to work.\n\nApply it now?\n"
+        "(It will be removed on disconnect, if restore is enabled)",
+    "✘ L'apparato ha rifiutato '{comando}': {rifiuto}": "✘ The device refused '{comando}': {rifiuto}",
+    "✔ AAA authorization configurata.": "✔ AAA authorization configured.",
+    "AAA non configurata: SCP potrebbe dare 'Privilege denied'.":
+        "AAA not configured: SCP may fail with 'Privilege denied'.",
+    "• Rimozione automatica non supportata su questa piattaforma.":
+        "• Automatic removal not supported on this platform.",
+    "⚠ Rimozione fallita: {errore}": "⚠ Removal failed: {errore}",
+    "⚠ Rimozione fallita, l'apparato risponde: {rifiuto}": "⚠ Removal failed, the device replies: {rifiuto}",
+    "✔ Rimosso dal dispositivo: {percorso}": "✔ Removed from the device: {percorso}",
+    "• Verifica del checksum saltata: nessun hash da confrontare.":
+        "• Checksum verification skipped: no hash to compare.",
+    "nessun hash da confrontare": "no hash to compare",
+    "• Verifica del checksum non disponibile su questa piattaforma: "
+    "il comando va dato a mano ({algo} atteso: {hash}).":
+        "• Checksum verification not available on this platform: "
+        "run the command by hand (expected {algo}: {hash}).",
+    "checksum non verificabile su questa piattaforma": "checksum cannot be verified on this platform",
+    "Verifica del checksum sull'apparato: {comando}": "Verifying the checksum on the device: {comando}",
+    "  Su file grandi puo' volerci qualche minuto.": "  On large files this can take a few minutes.",
+    "✔ Checksum {algo} verificato: il file a bordo e' quello giusto.":
+        "✔ {algo} checksum verified: the file on the device is the right one.",
+    "✘ Checksum {algo} NON corrispondente: il file a bordo e' diverso.":
+        "✘ {algo} checksum does NOT match: the file on the device is different.",
+    "    atteso:        {hash}": "    expected:  {hash}",
+    "    sull'apparato: {hash}": "    on device: {hash}",
+    "⚠ Esito della verifica non riconosciuto: il checksum resta da controllare. Risposta dell'apparato:":
+        "⚠ Verification result not recognized: the checksum still needs checking. Device reply:",
+    "esito della verifica non riconosciuto": "verification result not recognized",
+
+    # -- ripristino della configurazione ------------------------------------
+    "• Ripristino disattivato: sull'apparato resta quello che e' stato applicato ({comandi}).":
+        "• Restore disabled: what was applied stays on the device ({comandi}).",
+    "✘ Ripristino rifiutato dall'apparato: {rifiuto}": "✘ Restore refused by the device: {rifiuto}",
+    "  ATTENZIONE: controlla sul dispositivo, potrebbero restare attive: {comandi}":
+        "  WARNING: check the device, these may still be active: {comandi}",
+    "✔ Configurazione ripristinata: {comandi}": "✔ Configuration restored: {comandi}",
+    "⚠ Ripristino non riuscito (tentativo {tentativo}/{tentativi}), riprovo tra {attesa}s...":
+        "⚠ Restore failed (attempt {tentativo}/{tentativi}), retrying in {attesa}s...",
+    "✘ Ripristino fallito dopo {tentativi} tentativi: {errore}":
+        "✘ Restore failed after {tentativi} attempts: {errore}",
+    "  ATTENZIONE: sul dispositivo restano attive: {comandi}":
+        "  WARNING: these are still active on the device: {comandi}",
+
+    # -- trasferimento SCP --------------------------------------------------
+    "Trasferimento annullato dall'utente": "Transfer cancelled by the user",
+    "{file} — {inviati} / {totale} ({pct:.1f}%) — {velocita}/s — {tempo} rimanenti":
+        "{file} — {inviati} / {totale} ({pct:.1f}%) — {velocita}/s — {tempo} left",
+    "Connessione SCP a {host}...": "SCP connection to {host}...",
+    "✔ Canale SCP aperto. Buffer: {kb} KB": "✔ SCP channel open. Buffer: {kb} KB",
+    "⚠ Il dispositivo ha chiuso la sessione a fine trasferimento "
+    "({errore}): i dati risultano trasferiti per intero.":
+        "⚠ The device closed the session at the end of the transfer "
+        "({errore}): all the data was transferred.",
+    "  Manca la conferma finale dell'apparato: per esserne certi serve la verifica del checksum.":
+        "  The device's final confirmation is missing: only the checksum verification can make sure.",
+    " (senza conferma finale dell'apparato)": " (without the device's final confirmation)",
+    "✔ Upload completato{nota}: {percorso} in {tempo} ({velocita}/s)":
+        "✔ Upload complete{nota}: {percorso} in {tempo} ({velocita}/s)",
+    "Il file scaricato risulta assente.": "The downloaded file is missing.",
+    "✔ Download completato: {percorso} ({dimensione}) in {tempo} ({velocita}/s)":
+        "✔ Download complete: {percorso} ({dimensione}) in {tempo} ({velocita}/s)",
+    "• File locale parziale rimosso.": "• Partial local file removed.",
+    "⚠ File locale parziale non rimosso: {percorso}": "⚠ Partial local file not removed: {percorso}",
+
+    # -- finestra: avvio e scritte fisse -------------------------------------
+    "Pronto": "Ready",
+    " pronto.": " ready.",
+    "Log su file: {percorso}": "Log file: {percorso}",
+    "⚠ Log su file non disponibile ({cartella}): le righe restano solo nella finestra.":
+        "⚠ File logging not available ({cartella}): lines stay only in the window.",
+    "  Dettaglio: {errore}": "  Detail: {errore}",
+    "✘ Errore interno nella finestra:\n{dettaglio}": "✘ Internal error in the window:\n{dettaglio}",
+    "  Singolo dispositivo  ": "  Single device  ",
+    "  Multi-dispositivo  ": "  Multi-device  ",
+    "Log": "Log",
+    "Credenziali e parametri": "Credentials and parameters",
+    "Profilo:": "Profile:",
+    "Salva": "Save",
+    "Elimina": "Delete",
+    "(le password non vengono salvate)": "(passwords are not saved)",
+    "Username:": "Username:",
+    "Password:": "Password:",
+    "Enable PW:": "Enable PW:",
+    "Device type:": "Device type:",
+    "File system:": "File system:",
+    "Buffer SCP (KB):": "SCP buffer (KB):",
+    "Timeout (s):": "Timeout (s):",
+    "Host:": "Host:",
+    "🔌  Test connessione": "🔌  Test connection",
+    "Disconnetti": "Disconnect",
+    "Operazione": "Operation",
+    "Upload": "Upload",
+    "Download": "Download",
+    "Ripristina configurazione alla disconnessione": "Restore configuration on disconnect",
+    "File locale:": "Local file:",
+    "Sfoglia...": "Browse...",
+    "Nome remoto:": "Remote name:",
+    "(vuoto = stesso nome del file locale)": "(empty = same name as the local file)",
+    "File sul dispositivo:": "Files on the device:",
+    "Aggiorna elenco": "Refresh list",
+    "Nome": "Name",
+    "Dimensione": "Size",
+    "Data": "Date",
+    "File remoto:": "Remote file:",
+    "Salva in:": "Save to:",
+    "Verifica il checksum": "Verify the checksum",
+    "Hash atteso:": "Expected hash:",
+    "Progresso": "Progress",
+    "▶  Avvia": "▶  Start",
+    "✕  Annulla": "✕  Cancel",
+    "Dispositivi (uno per riga)": "Devices (one per line)",
+    "Importa da file...": "Import from file...",
+    "Svuota": "Clear",
+    "Opzioni": "Options",
+    "Abilita SCP server se assente": "Enable the SCP server if missing",
+    "Applica AAA authorization se assente": "Apply AAA authorization if missing",
+    "Ripristina la configurazione a fine trasferimento": "Restore the configuration after the transfer",
+    "Prosegui con gli altri dispositivi in caso di errore": "Carry on with the other devices on error",
+    "I file vengono salvati come <host>_<nomefile>.": "Files are saved as <host>_<filename>.",
+    "▶  Avvia coda": "▶  Start queue",
+    "✕  Ferma": "✕  Stop",
+    "Riepilogo": "Summary",
+    "Host": "Host",
+    "Esito": "Result",
+    "Dettaglio": "Detail",
+    "Pulisci": "Clear",
+    "Apri cartella log": "Open log folder",
+    "ℹ  Info": "ℹ  Info",
+    "Automatica": "Automatic",
+    "Lingua:": "Language:",
+
+    # -- log, lingua e profili -----------------------------------------------
+    "Il log su file non e' disponibile.": "The log file is not available.",
+    "Cartella log:\n{cartella}": "Log folder:\n{cartella}",
+    "Impossibile scrivere in {file}": "Cannot write to {file}",
+    "Lingua": "Language",
+    "La nuova lingua vale dal prossimo avvio del programma.":
+        "The new language takes effect the next time the program starts.",
+    "Profilo caricato: {nome}": "Profile loaded: {nome}",
+    "Profilo": "Profile",
+    "Indica un nome profilo (o compila il campo Host).": "Enter a profile name (or fill in the Host field).",
+    "Il profilo '{nome}' esiste gia'.\n\nLo sovrascrivo con i valori attuali?":
+        "The profile '{nome}' already exists.\n\nOverwrite it with the current values?",
+    "Profilo salvato: {nome}  ({file})": "Profile saved: {nome}  ({file})",
+    "Eliminare il profilo '{nome}'?": "Delete the profile '{nome}'?",
+    "Profilo eliminato: {nome}": "Profile deleted: {nome}",
+
+    # -- device type, test connessione, sessione ------------------------------
+    "Generico (solo SCP, nessun comando CLI)": "Generic (SCP only, no CLI commands)",
+    "Modalita' generica: nessun comando CLI, nessuna verifica, solo trasferimento SCP.":
+        "Generic mode: no CLI commands, no checks, SCP transfer only.",
+    "{piattaforma}: verifica e abilitazione automatica dell'SCP server non disponibili "
+    "— assicurati che sia gia' attivo.":
+        "{piattaforma}: automatic SCP server check and enabling not available "
+        "— make sure it is already enabled.",
+    "{piattaforma}: verifica e abilitazione automatica dell'SCP server supportate.":
+        "{piattaforma}: automatic SCP server check and enabling supported.",
+    "⚠ Parametri modificati — ripeti il test": "⚠ Parameters changed — run the test again",
+    "Campo mancante": "Missing field",
+    "Il campo '{campo}' e' obbligatorio.": "The '{campo}' field is required.",
+    "Connessione in corso...": "Connecting...",
+    "Test connessione a {host}...": "Testing the connection to {host}...",
+    "✔ SSH raggiungibile (modalita' generica, nessuna verifica CLI).":
+        "✔ SSH reachable (generic mode, no CLI checks).",
+    "✔ Connesso": "✔ Connected",
+    "✘ Test fallito:": "✘ Test failed:",
+    "✘ Connessione fallita": "✘ Connection failed",
+    "Contenuto {fs}:\n{elenco}": "Contents of {fs}:\n{elenco}",
+    "Spazio libero: {spazio}": "Free space: {spazio}",
+    "Nessuna sessione attiva: esegui prima il test connessione.":
+        "No active session: run the connection test first.",
+    "Disconnesso": "Disconnected",
+    "Sessione chiusa.": "Session closed.",
+
+    # -- trasferimento su un dispositivo --------------------------------------
+    "Verifica non disponibile": "Verification not available",
+    "Su {piattaforma} il programma non sa chiedere il checksum all'apparato.\n\n"
+    "Togli la spunta della verifica, oppure controllalo a mano a trasferimento finito.":
+        "On {piattaforma} the program cannot ask the device for the checksum.\n\n"
+        "Untick the verification, or check it by hand once the transfer is over.",
+    "Hash da verificare": "Hash to check",
+    "File mancante": "Missing file",
+    "Seleziona un file locale valido.": "Select a valid local file.",
+    "Indica il file remoto da scaricare.": "Enter the remote file to download.",
+    "Seleziona la cartella di destinazione.": "Select the destination folder.",
+    "Cartella non valida": "Invalid folder",
+    "La cartella non esiste:\n{cartella}": "The folder does not exist:\n{cartella}",
+    "Cartella non scrivibile": "Folder not writable",
+    "Non hai permessi di scrittura su:\n{cartella}": "You do not have write permission on:\n{cartella}",
+    "Coda in corso": "Queue running",
+    "E' in corso un'elaborazione multi-dispositivo: attendi che finisca oppure fermala.":
+        "A multi-device run is in progress: wait for it to finish or stop it.",
+    "Test richiesto": "Test required",
+    "Esegui prima il test connessione.": "Run the connection test first.",
+    "In corso...": "In progress...",
+    "Annullamento richiesto...": "Cancellation requested...",
+    "File esistente": "File exists",
+    "Il file esiste gia':\n{percorso}\n\nLo sovrascrivo?": "The file already exists:\n{percorso}\n\nOverwrite it?",
+    "Download annullato dall'utente.": "Download cancelled by the user.",
+    "• Spazio libero non riportato dall'apparato: controllo saltato.":
+        "• The device does not report its free space: check skipped.",
+    "✘ Spazio insufficiente: liberi {liberi}, necessari {necessari}.":
+        "✘ Not enough space: {liberi} free, {necessari} needed.",
+    "Spazio insufficiente": "Not enough space",
+    "Sul dispositivo risultano liberi {liberi} ma servono {necessari}.\n\nProcedo comunque?":
+        "The device reports {liberi} free but {necessari} are needed.\n\nGo ahead anyway?",
+    "Trasferimento annullato: spazio insufficiente.": "Transfer cancelled: not enough space.",
+    "✔ Spazio sufficiente: liberi {liberi}, necessari {necessari}.":
+        "✔ Enough space: {liberi} free, {necessari} needed.",
+    "Chiudo la sessione CLI per liberare il canale SSH...": "Closing the CLI session to free the SSH channel...",
+    "annullato prima di partire": "cancelled before starting",
+    "⚠ Completato senza conferma finale dell'apparato": "⚠ Completed without the device's final confirmation",
+    "Completato": "Completed",
+    "Trasferimento annullato.": "Transfer cancelled.",
+    "Annullato": "Cancelled",
+    "Errore": "Error",
+    "⚠ Uscita a trasferimento interrotto: sull'apparato puo' essere rimasto un file incompleto, {percorso}":
+        "⚠ Exiting with the transfer interrupted: an incomplete file may be left on the device, {percorso}",
+    "⚠ Sull'apparato puo' essere rimasto un file incompleto, da togliere a mano: {percorso}":
+        "⚠ An incomplete file may be left on the device, to be removed by hand: {percorso}",
+    "Riapro la sessione CLI...": "Reopening the CLI session...",
+    "⚠ Sull'apparato puo' essere rimasto un file incompleto: {percorso}. "
+    "Su questa piattaforma il programma non sa cancellarlo: va tolto a mano.":
+        "⚠ An incomplete file may be left on the device: {percorso}. "
+        "On this platform the program cannot delete it: remove it by hand.",
+    "File parziale": "Partial file",
+    "Sul dispositivo potrebbe essere rimasto un file incompleto:\n{percorso}\n\nLo rimuovo?":
+        "An incomplete file may be left on the device:\n{percorso}\n\nRemove it?",
+    "⚠ Sessione CLI non riaperta:": "⚠ CLI session not reopened:",
+    "  Le modifiche di configurazione applicate restano attive: "
+    "usa 'Test connessione' e poi 'Disconnetti' per rimuoverle.":
+        "  The configuration changes applied are still active: "
+        "use 'Test connection' and then 'Disconnect' to remove them.",
+    "⚠ Completato — checksum non verificato": "⚠ Completed — checksum not verified",
+    "⚠ Checksum non verificato: la sessione CLI non e' disponibile.":
+        "⚠ Checksum not verified: the CLI session is not available.",
+    "⚠ Verifica del checksum non riuscita:": "⚠ Checksum verification failed:",
+    "Trasferito, ma il checksum NON corrisponde": "Transferred, but the checksum does NOT match",
+    "⚠ Completato — {dettaglio}": "⚠ Completed — {dettaglio}",
+    "Completato — {dettaglio}": "Completed — {dettaglio}",
+    "✔ Connesso — pronto per un altro trasferimento": "✔ Connected — ready for another transfer",
+    "⚠ Ripeti il test connessione": "⚠ Run the connection test again",
+
+    # -- coda multi-dispositivo ------------------------------------------------
+    "Importa elenco host": "Import host list",
+    "File di testo": "Text files",
+    "Tutti i file": "All files",
+    "Importazione": "Import",
+    "Impossibile leggere il file:\n{errore}": "Cannot read the file:\n{errore}",
+    "Elenco host importato da {file}": "Host list imported from {file}",
+    "Nessun dispositivo": "No devices",
+    "Inserisci almeno un host.": "Enter at least one host.",
+    "Credenziali": "Credentials",
+    "Username e password sono obbligatori.": "Username and password are required.",
+    "Seleziona una cartella di destinazione valida.": "Select a valid destination folder.",
+    "File esistenti": "Existing files",
+    "In {cartella} ci sono gia' {quanti} file con il nome che avrebbero quelli scaricati "
+    "(per esempio {esempio}).\n\nLi sovrascrivo?":
+        "{cartella} already holds {quanti} files with the names the downloaded ones "
+        "would get (for example {esempio}).\n\nOverwrite them?",
+    "Trasferimento in corso": "Transfer in progress",
+    "E' in corso un trasferimento su singolo dispositivo: attendi che finisca oppure annullalo.":
+        "A single-device transfer is in progress: wait for it to finish or cancel it.",
+    "Interruzione richiesta: annullo il trasferimento in corso e salto gli apparati rimanenti.":
+        "Stop requested: cancelling the current transfer and skipping the remaining devices.",
+    "Terminato: {ok}/{totale} completati": "Finished: {ok}/{totale} completed",
+    ", {avvisi} da controllare": ", {avvisi} to check",
+    "=== Coda avviata su {totale} dispositivi ===": "=== Queue started on {totale} devices ===",
+    "=== Coda interrotta dall'utente ===": "=== Queue interrupted by the user ===",
+    "saltato": "skipped",
+    "coda interrotta": "queue interrupted",
+    "in corso": "running",
+    "ATTENZIONE": "WARNING",
+    "ERRORE": "ERROR",
+    "=== Coda fermata al primo errore ===": "=== Queue stopped at the first error ===",
+    "coda fermata": "queue stopped",
+    "=== Coda terminata: {ok}/{totale} completati{avvisi} ===":
+        "=== Queue finished: {ok}/{totale} completed{avvisi} ===",
+    " — ripristino della configurazione FALLITO": " — configuration restore FAILED",
+    "spazio insufficiente: liberi {liberi}, necessari {necessari}":
+        "not enough space: {liberi} free, {necessari} needed",
+    "completato senza conferma finale dell'apparato": "completed without the device's final confirmation",
+    "completato": "completed",
+    "⚠ Verifica del checksum non riuscita: {errore}": "⚠ Checksum verification failed: {errore}",
+    "completato, checksum non verificato": "completed, checksum not verified",
+    "• Verifica del checksum non possibile: modalita' senza sessione CLI.":
+        "• Checksum verification not possible: mode without a CLI session.",
+    "completato — {dettaglio}": "completed — {dettaglio}",
+    "annullato dall'utente": "cancelled by the user",
+    " — possibile file incompleto a bordo: {percorso}": " — possible incomplete file on the device: {percorso}",
+
+    # -- sfoglia, finestre informative, uscita ----------------------------------
+    "Seleziona il file da caricare": "Select the file to upload",
+    "Cartella di destinazione": "Destination folder",
+    "Apri il link nel browser": "Open the link in the browser",
+    "Chiudi": "Close",
+    "Info": "Info",
+    "Il file {nome} non e' stato trovato:\n{percorso}\n\n"
+    "Se stai usando l'eseguibile, ricompilalo: e' il .bat di compilazione a includere la guida dentro l'exe.":
+        "The file {nome} was not found:\n{percorso}\n\n"
+        "If you are using the executable, rebuild it: the build .bat is what puts the guide inside the exe.",
+    "Ottimizzazione SCP su Cisco": "SCP tuning on Cisco",
+    "Operazione in corso": "Operation in progress",
+    "C'e' un'operazione in corso. Vuoi uscire comunque?": "An operation is in progress. Exit anyway?",
+    "Uscita: aspetto che l'operazione in corso si fermi...": "Exiting: waiting for the current operation to stop...",
+    "Ripristino della configurazione prima di uscire...": "Restoring the configuration before exiting...",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -3489,21 +4132,24 @@ Usage for bootflash://sup-local
 
     # testi informativi mostrati dalla GUI
     check("resource_path conserva il nome", os.path.basename(resource_path(GUIDA_NAME)), GUIDA_NAME)
-    guida = guida_text()
-    if not guida.strip():
-        failures.append(f"GUIDA non leggibile ({resource_path(GUIDA_NAME)}): "
-                        "il pulsante Info non avrebbe niente da mostrare")
-    elif f"v{__version__} " not in guida:
-        failures.append(f"GUIDA.txt non riporta la versione v{__version__}")
-    else:
-        # La guida la legge chi ha in mano solo l'eseguibile: parlargli di
-        # sorgenti, test o compilazione sarebbe rimandarlo a roba che non ha.
-        # Quella parte sta in LEGGIMI.txt, che nell'exe non entra.
-        basso = guida.lower()
-        for parola in ("crea-build", "pyinstaller", "esegui-test", ".py", "pip install"):
-            if parola in basso:
-                failures.append(f"GUIDA.txt cita {parola!r}: e' roba da sviluppo, "
-                                "va in LEGGIMI.txt")
+    # Una guida per lingua: GUIDA.txt e GUIDE.txt, con le stesse regole.
+    for lingua in ("it", "en"):
+        nome_guida = tr(GUIDA_NAME, lingua)
+        guida = guida_text(lingua)
+        if not guida.strip():
+            failures.append(f"{nome_guida} non leggibile ({resource_path(nome_guida)}): "
+                            "il pulsante Info non avrebbe niente da mostrare")
+        elif f"v{__version__} " not in guida:
+            failures.append(f"{nome_guida} non riporta la versione v{__version__}")
+        else:
+            # La guida la legge chi ha in mano solo l'eseguibile: parlargli di
+            # sorgenti, test o compilazione sarebbe rimandarlo a roba che non ha.
+            # Quella parte sta in LEGGIMI.txt, che nell'exe non entra.
+            basso = guida.lower()
+            for parola in ("crea-build", "pyinstaller", "esegui-test", ".py", "pip install"):
+                if parola in basso:
+                    failures.append(f"{nome_guida} cita {parola!r}: e' roba da sviluppo, "
+                                    "va in LEGGIMI.txt")
 
     # Il numero di versione e' scritto a mano in piu' punti e dimenticarne uno
     # non rompe niente: si scopre a programma aperto, con la finestra che dice
@@ -3560,8 +4206,9 @@ Usage for bootflash://sup-local
             ("nota su Importa da file", TOOLTIP_IMPORTA_HOST, "#"),
             ("nota sull'hash", TOOLTIP_HASH, "verify /"),
             ("info device type", DEVICE_TYPE_INFO, NETMIKO_PLATFORMS_URL)):
-        if atteso not in testo:
-            failures.append(f"{etichetta}: manca {atteso!r}")
+        for lingua in ("it", "en"):
+            if atteso not in tr(testo, lingua):
+                failures.append(f"{etichetta} ({lingua}): manca {atteso!r}")
 
     if failures:
         print(f"SELFTEST FALLITO ({len(failures)} problemi):")
@@ -3575,4 +4222,5 @@ Usage for bootflash://sup-local
 if __name__ == "__main__":
     if "--selftest" in sys.argv:
         sys.exit(selftest())
+    LINGUA = lingua_da_usare(carica_lingua())
     App().run()

@@ -3,10 +3,14 @@ Nessun dispositivo, nessuna rete.
 
     python test-logica.py
 """
+import ast
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
+import socket
+import string
 import sys
 import tempfile
 import time
@@ -918,6 +922,195 @@ def coda_password_mai_nel_log():
 check("coda: la password non finisce mai nel log", coda_password_mai_nel_log)
 
 os.remove(SORGENTE_CODA)
+
+
+# ---------------------------------------------------------------------------
+# Lingua. Il sorgente e' scritto in italiano: ogni testo per chi usa il
+# programma passa da tr(), e la sua versione inglese sta in ft.INGLESE. Qui
+# si legge il sorgente stesso, cosi' una frase aggiunta senza traduzione, o
+# senza tr(), si vede prima di vederla in inglese a programma aperto.
+# ---------------------------------------------------------------------------
+with open(TARGET, encoding="utf-8") as fh:
+    ALBERO = ast.parse(fh.read())
+
+
+def chiamate_tr():
+    """Argomenti delle tr() del sorgente: le frasi scritte per intero, i nomi
+    delle costanti tradotte in blocco (le note lunghe, nomi in maiuscolo) e
+    le f-string, che non vanno. Le variabili (tr(stato)) restano fuori: il
+    loro valore lo controlla chi le riempie."""
+    frasi, nomi, strani = set(), set(), []
+    for nodo in ast.walk(ALBERO):
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "tr":
+            arg = nodo.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                frasi.add(arg.value)
+            elif isinstance(arg, ast.Name) and arg.id.isupper():
+                nomi.add(arg.id)
+            elif isinstance(arg, ast.JoinedStr):
+                strani.append(nodo.lineno)
+    return frasi, nomi, strani
+
+
+FRASI, NOMI_TRADOTTI, TR_FSTRING = chiamate_tr()
+
+
+def nodo_inglese():
+    for nodo in ALBERO.body:
+        if isinstance(nodo, ast.Assign) and any(getattr(t, "id", "") == "INGLESE" for t in nodo.targets):
+            return nodo
+    raise AssertionError("dizionario INGLESE non trovato nel sorgente")
+
+
+def campi(testo):
+    """Segnaposto di un testo da passare a .format()."""
+    return sorted(c[1] for c in string.Formatter().parse(testo) if c[1] is not None)
+
+
+def ogni_frase_tradotta():
+    """Ogni tr() ha la sua traduzione, con gli stessi segnaposto: una {host}
+    che sparisce in inglese perde un'informazione, una in piu' fa saltare
+    .format() con un KeyError proprio quando c'e' un messaggio da dare."""
+    assert not TR_FSTRING, f"tr(f\"...\") alle righe {TR_FSTRING}: la frase gia' riempita non e' nel dizionario"
+    testi = FRASI | {getattr(ft, n) for n in NOMI_TRADOTTI}
+    assert len(testi) > 100, f"solo {len(testi)} frasi passano da tr()"
+    mancanti = sorted(t for t in testi if t not in ft.INGLESE)
+    assert not mancanti, f"{len(mancanti)} senza traduzione, per esempio {mancanti[0]!r}"
+    diversi = [t for t in testi if campi(t) != campi(ft.INGLESE[t])]
+    assert not diversi, f"segnaposto diversi in inglese: {diversi[0]!r}"
+check("lingua: ogni tr() ha la traduzione inglese", ogni_frase_tradotta)
+
+
+def nessuna_traduzione_orfana():
+    """Una frase cambiata nel sorgente lascia nel dizionario la traduzione di
+    quella vecchia, che non serve piu' a nessuno."""
+    dentro = {id(n) for n in ast.walk(nodo_inglese())}
+    usate = {n.value for n in ast.walk(ALBERO)
+             if id(n) not in dentro and isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    usate |= {getattr(ft, n) for n in NOMI_TRADOTTI}
+    orfane = [t for t in ft.INGLESE if t not in usate]
+    assert not orfane, f"{len(orfane)} traduzioni di frasi che non ci sono piu': {orfane[0]!r}"
+check("lingua: nessuna traduzione orfana", nessuna_traduzione_orfana)
+
+
+# Parole che una frase italiana contiene quasi sempre e una inglese mai.
+PAROLE_ITALIANE = {
+    "il", "lo", "la", "gli", "le", "di", "del", "dello", "della", "dei", "degli",
+    "delle", "nel", "nella", "nei", "sul", "sulla", "sui", "al", "alla", "ai",
+    "da", "dal", "dalla", "per", "con", "non", "che", "un", "una", "uno",
+    "sono", "se", "questo", "questa", "nessun", "nessuna", "oppure", "anche",
+    "prima", "dopo", "tutti", "solo", "e'", "gia'", "piu'", "puo'",
+    "l'", "dell'", "all'", "dall'", "nell'", "sull'", "un'",
+}
+
+
+def frasi_italiane_fuori_da_tr():
+    """Testo italiano che non passa da tr(): in inglese resterebbe italiano.
+
+    Il riconoscimento e' grossolano - parole come "il", "di", "non" - ma una
+    frase intera ne contiene quasi sempre una. Le etichette di una parola sola
+    ("Salva") le controlla test-gui, che costruisce la finestra in inglese.
+    Restano fuori le docstring, il selftest (parla a chi sviluppa), il
+    dizionario, la firma dell'autore e i nomi dei device type, che si
+    traducono dove si mostrano (tr(c["label"])). Le frasi che hanno gia' una
+    traduzione non si escludono: scritte senza tr() resterebbero italiane.
+    """
+    esclusi = {id(n) for n in ast.walk(nodo_inglese())}
+    etichette = {c["label"] for c in ft.DEVICE_COMMANDS.values()}
+    for nodo in ast.walk(ALBERO):
+        if isinstance(nodo, (ast.Module, ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(nodo):
+            esclusi.add(id(nodo.body[0].value))
+        if isinstance(nodo, ast.FunctionDef) and nodo.name == "selftest":
+            esclusi |= {id(n) for n in ast.walk(nodo)}
+        if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "tr":
+            esclusi |= {id(n) for n in ast.walk(nodo.args[0])}
+        if isinstance(nodo, ast.Assign) and any(getattr(t, "id", "") in NOMI_TRADOTTI for t in nodo.targets):
+            esclusi |= {id(n) for n in ast.walk(nodo.value)}
+    trovate = []
+    for nodo in ast.walk(ALBERO):
+        if (id(nodo) in esclusi or not isinstance(nodo, ast.Constant) or not isinstance(nodo.value, str)
+                or nodo.value in etichette or nodo.value == ft.AUTORE):
+            continue
+        parole = re.findall(r"[A-Za-z]+'?", nodo.value)
+        if any((p.islower() or p.istitle()) and p.lower() in PAROLE_ITALIANE for p in parole):
+            trovate.append(f"riga {nodo.lineno} {nodo.value[:50]!r}")
+    assert not trovate, f"{len(trovate)} fuori da tr(): " + "; ".join(trovate[:6])
+check("lingua: nessuna frase italiana fuori da tr()", frasi_italiane_fuori_da_tr)
+
+
+def finestre_di_dialogo_tradotte():
+    """Titoli e testi di messagebox, filedialog e _ask_yn passano da tr():
+    anche quelli di una parola sola, che la ricerca qui sopra non vede."""
+    scoperti = []
+    for nodo in ast.walk(ALBERO):
+        if not (isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute)):
+            continue
+        f = nodo.func
+        dialogo = isinstance(f.value, ast.Name) and f.value.id in ("messagebox", "filedialog")
+        if not (dialogo or f.attr == "_ask_yn"):
+            continue
+        for arg in nodo.args + [k.value for k in nodo.keywords]:
+            if isinstance(arg, ast.JoinedStr) or (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+                scoperti.append(f"riga {nodo.lineno}")
+    assert not scoperti, f"testi senza tr(): {', '.join(scoperti)}"
+check("lingua: finestre di dialogo tradotte", finestre_di_dialogo_tradotte)
+
+
+def inglese_a_richiesta():
+    """Le funzioni rispondono nella lingua del programma, decisa all'avvio, e
+    tr() accetta una lingua diversa per il singolo testo."""
+    vera = ft.LINGUA
+    try:
+        ft.LINGUA = "en"
+        assert ft.friendly_error(socket.timeout()).startswith("Timeout: the device"), ft.friendly_error(socket.timeout())
+        problema = ft.normalizza_hash("a" * 128, "md5")[1]
+        assert problema.startswith("An md5 hash") and "sha512" in problema, problema
+        ft.LINGUA = "it"
+        assert ft.friendly_error(socket.timeout()).startswith("Timeout: il dispositivo")
+        assert ft.tr("Pronto", "en") == "Ready"
+    finally:
+        ft.LINGUA = vera
+check("lingua: testi in inglese a richiesta", inglese_a_richiesta)
+
+
+def lingua_del_pc():
+    """Windows in italiano (anche svizzero) -> italiano; qualunque altra
+    lingua -> inglese. Conta la lingua di Windows, non il formato regionale."""
+    kernel32 = ft.ctypes.windll.kernel32
+    vera = kernel32.GetUserDefaultUILanguage
+    try:
+        for codice, attesa in ((0x0410, "it"), (0x0810, "it"), (0x0409, "en"),
+                               (0x0809, "en"), (0x0407, "en"), (0x040C, "en")):
+            kernel32.GetUserDefaultUILanguage = lambda c=codice: c
+            assert ft.lingua_del_pc() == attesa, (hex(codice), ft.lingua_del_pc())
+    finally:
+        kernel32.GetUserDefaultUILanguage = vera
+check("lingua: quella di Windows decide la partenza", lingua_del_pc)
+
+
+def lingua_scelta_e_salvata():
+    """La scelta fatta nella finestra si ritrova all'avvio dopo; senza scelta,
+    o con un file illeggibile, decide la lingua del PC. Il file e' uno
+    temporaneo: quello vero, nella cartella dell'utente, non si tocca."""
+    cartella = tempfile.mkdtemp()
+    veri = (ft.APP_DIR, ft.IMPOSTAZIONI_FILE)
+    try:
+        ft.APP_DIR = os.path.join(cartella, "non-ancora-creata")
+        ft.IMPOSTAZIONI_FILE = os.path.join(ft.APP_DIR, "impostazioni.json")
+        assert ft.carica_lingua() == "auto"
+        assert ft.lingua_da_usare("auto") == ft.lingua_del_pc()
+        for scelta in ("en", "it", "auto"):
+            assert ft.salva_lingua(scelta) is True, scelta
+            assert ft.carica_lingua() == scelta, scelta
+        assert ft.lingua_da_usare("en") == "en" and ft.lingua_da_usare("it") == "it"
+        for rotto in ("{rotto", '{"lingua": "fr"}', '["en"]', ""):
+            with open(ft.IMPOSTAZIONI_FILE, "w", encoding="utf-8") as fh:
+                fh.write(rotto)
+            assert ft.carica_lingua() == "auto", rotto
+    finally:
+        ft.APP_DIR, ft.IMPOSTAZIONI_FILE = veri
+        shutil.rmtree(cartella, ignore_errors=True)
+check("lingua: la scelta si salva e si rilegge", lingua_scelta_e_salvata)
 
 
 print()

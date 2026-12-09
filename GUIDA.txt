@@ -1,5 +1,5 @@
 
-FileTrasf-inator v5.3.2 - by Console di Spilamberto
+FileTrasf-inator v5.3.3 - by Console di Spilamberto
 ===================================================
 
 Copia file (immagini IOS, configurazioni, licenze) fra il PC e i dispositivi
@@ -319,7 +319,8 @@ DOVE FINISCONO I FILE
 
 I file scaricati vanno dove indicato in "Salva in".
 
-Profili e log stanno nella cartella personale dell'utente Windows:
+Profili, log e lingua scelta stanno nella cartella personale dell'utente
+Windows:
 
     %USERPROFILE%\.filetrasf-inator\
 
@@ -329,6 +330,20 @@ sessioni dello stesso giorno finiscono nello stesso file: e' li' che guardare
 quando un trasferimento non e' andato come doveva. Se il file non si puo'
 scrivere, la finestra lo dice. "Pulisci" svuota il log a video, non quello
 su file.
+
+
+LINGUA
+------
+
+Il programma parla italiano o inglese. Senza una scelta fatta a mano parte
+nella lingua di Windows: in italiano se Windows e' in italiano, in inglese con
+qualunque altra lingua.
+
+La tendina "Lingua" in fondo alla finestra, accanto a "Info", la cambia:
+"Automatica" segue la lingua di Windows, "Italiano" ed "English" la fissano.
+La scelta resta salvata insieme ai profili e vale dal prossimo avvio del
+programma. Anche questa guida c'e' nelle due lingue: "Info" mostra quella
+della lingua in uso.
 
 
 SE QUALCOSA NON FUNZIONA

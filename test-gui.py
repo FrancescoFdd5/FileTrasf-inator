@@ -5,6 +5,7 @@ richiedono rete, poi chiude. Nessun dispositivo coinvolto.
 """
 import importlib.util
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -861,12 +862,89 @@ def filesystem_obbligatorio():
 check("File system obbligatorio", filesystem_obbligatorio)
 
 
+def scelta_lingua():
+    """La tendina della lingua salva la scelta e avvisa, nella lingua scelta,
+    che vale dal prossimo avvio: la finestra aperta resta com'e'. Il file e'
+    uno temporaneo: quello vero, nella cartella dell'utente, non si tocca."""
+    cartella = tempfile.mkdtemp()
+    veri = (ft.APP_DIR, ft.IMPOSTAZIONI_FILE, ft.messagebox.showinfo, ft.LINGUA)
+    avvisi = []
+    try:
+        ft.APP_DIR = cartella
+        ft.IMPOSTAZIONI_FILE = os.path.join(cartella, "impostazioni.json")
+        ft.messagebox.showinfo = lambda titolo, testo, **k: avvisi.append(testo)
+        ft.LINGUA = "it"
+        app.lingua_combo.set("English")
+        app._cambia_lingua()
+        assert ft.carica_lingua() == "en", ft.carica_lingua()
+        assert avvisi and "next time" in avvisi[-1], avvisi
+        assert ft.LINGUA == "it", "lingua cambiata a finestra aperta"
+        assert app.test_btn.cget("text") == "🔌  Test connessione", app.test_btn.cget("text")
+        avvisi.clear()
+        app.lingua_combo.set("Italiano")          # ripensamento prima di riavviare
+        app._cambia_lingua()
+        assert ft.carica_lingua() == "it", ft.carica_lingua()
+        assert not avvisi, f"la lingua in uso non chiede un riavvio: {avvisi}"
+    finally:
+        ft.APP_DIR, ft.IMPOSTAZIONI_FILE, ft.messagebox.showinfo, ft.LINGUA = veri
+        shutil.rmtree(cartella, ignore_errors=True)
+check("tendina della lingua: salva e vale dal prossimo avvio", scelta_lingua)
+
+
 check("pump del bridge", lambda: app.bridge._pump())
 app.root.update()
 check("update Tk", lambda: app.root.update())
 
 app.bridge.stop()
 app.root.destroy()
+
+
+def finestra_in_inglese():
+    """Con la lingua inglese nessuna scritta della finestra resta italiana:
+    ognuna deve essere una delle traduzioni. Si costruisce una seconda App
+    solo dopo aver chiuso la prima: le variabili Tk senza padrone finiscono
+    nella prima finestra aperta, e due insieme si pesterebbero i piedi."""
+    vera = ft.LINGUA
+    ft.LINGUA = "en"
+    en = None
+    try:
+        en = ft.App()
+        en.root.withdraw()
+        inglesi = set(ft.INGLESE.values())
+        # Le scritte composte ("Cisco IOS: ...") sono un modello riempito:
+        # valgono se combaciano con uno dei modelli inglesi.
+        modelli = [re.compile(re.sub(r"\\{.*?\\}", ".+", re.escape(v)), re.S)
+                   for v in inglesi if "{" in v]
+        scritte = []
+
+        def visita(w):
+            try:
+                if not str(w.cget("textvariable")):
+                    scritte.append(str(w.cget("text")))
+            except ft.tk.TclError:
+                pass                        # widget senza testo: Frame, Text, ...
+            if isinstance(w, ft.ttk.Notebook):
+                scritte.extend(w.tab(s, "text") for s in w.tabs())
+            if isinstance(w, ft.ttk.Treeview):
+                scritte.extend(w.heading(c, "text") for c in w.cget("columns"))
+            for figlio in w.winfo_children():
+                visita(figlio)
+
+        visita(en.root)
+        scritte += [en.status_var.get(), en.batch_status_var.get(), en.import_tip.testo]
+        # "ℹ" per Python e' una lettera: contano solo quelle dell'alfabeto latino.
+        italiane = [s for s in scritte if any(c.isascii() and c.isalpha() for c in s) and s not in inglesi
+                    and not any(m.fullmatch(s) for m in modelli)]
+        assert not italiane, italiane
+        assert en.lingua_combo.get() in ("Automatic", "Italiano", "English"), en.lingua_combo.get()
+        with open(os.path.join(os.path.dirname(TARGET), "GUIDE.txt"), encoding="utf-8") as fh:
+            assert ft.guida_text() == fh.read(), "in inglese Info mostra una guida diversa da GUIDE.txt"
+    finally:
+        ft.LINGUA = vera
+        if en:
+            en.bridge.stop()
+            en.root.destroy()
+check("finestra in inglese: nessuna scritta italiana", finestra_in_inglese)
 
 print()
 if errors:

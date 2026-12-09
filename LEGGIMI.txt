@@ -1,12 +1,12 @@
 
-FileTrasf-inator v5.3.2 - by Console di Spilamberto
+FileTrasf-inator v5.3.3 - by Console di Spilamberto
 ===================================================
 
 Note di progetto: eseguire dai sorgenti, lanciare i test, compilare
 l'eseguibile, passare a una versione nuova.
 
-COME SI USA il programma non sta qui: sta in GUIDA.txt, che e' anche quello
-che il pulsante "Info" mostra a video. La guida viene inclusa dentro
+COME SI USA il programma non sta qui: sta in GUIDA.txt (GUIDE.txt in
+inglese), che e' anche quello che il pulsante "Info" mostra a video. La guida viene inclusa dentro
 l'eseguibile perche' chi lo riceve ha in mano solo quel file e non questa
 cartella. Per lo stesso motivo in GUIDA.txt non si parla di Python, di test
 o di compilazione: sono cose che il destinatario dell'exe non ha.
@@ -55,11 +55,12 @@ FILE CHE FINISCONO DENTRO L'ESEGUIBILE
 --------------------------------------
 
     GUIDA.txt    guida d'uso, mostrata dal pulsante "Info"
+    GUIDE.txt    la stessa in inglese, mostrata quando il programma e' in inglese
     scp.ico      icona dell'exe e di tutte le finestre
 
 Il programma li cerca con resource_path(), che da sorgente guarda accanto al
 .py e nell'eseguibile dentro la cartella temporanea di PyInstaller
-(sys._MEIPASS). Crea-build.bat si ferma se guida o icona mancano: senza guida
+(sys._MEIPASS). Crea-build.bat si ferma se guide o icona mancano: senza guida
 il pulsante Info sarebbe vuoto, senza icona la compilazione fallirebbe con un
 errore poco leggibile.
 
@@ -273,6 +274,40 @@ I log su file non vengono mai cancellati dal programma: sono la traccia di
 quello che e' stato fatto agli apparati.
 
 
+LINGUA
+------
+
+Il programma parla italiano o inglese. La lingua si decide una volta sola,
+all'avvio (__main__): quella scelta nella tendina accanto a Info, salvata in
+impostazioni.json accanto ai profili, oppure, con "Automatica", quella di
+Windows (GetUserDefaultUILanguage: italiano se la lingua primaria e'
+l'italiano, inglese in tutti gli altri casi). Cambiarla dalla tendina vale
+dal prossimo avvio: la finestra non si ricostruisce a caldo.
+
+Come funziona la traduzione:
+
+  - ogni testo che l'utente vede passa da tr(), che lo cerca nel dizionario
+    INGLESE, prima del selftest. La chiave e' la frase italiana: chi legge il
+    codice vede ancora cosa compare a video
+  - i segnaposto hanno un nome e si riempiono DOPO la traduzione:
+    tr("... {file}").format(file=...). Una f-string dentro tr() non va,
+    perche' la chiave cambierebbe a ogni chiamata
+  - i testi lunghi (tooltip, finestre di spiegazione) sono costanti, e la
+    loro traduzione e' una voce del dizionario come le altre
+  - si chiama tr e non _ perche' nel codice _ e' gia' la variabile da
+    buttare (remote_path, _ = ...)
+  - la guida inglese e' GUIDE.txt: anche il nome del file si traduce
+  - restano in italiano commenti, LEGGIMI.txt, i .bat e il selftest, che
+    parlano a chi sviluppa. Non si traducono i comandi mandati agli apparati
+    ne' gli stati OK/ATTENZIONE/ERRORE, che la logica della coda confronta:
+    si traducono solo dove si mostrano, con tr(stato)
+  - non si traducono neanche i titoli "SCP Server" e "AAA Authorization" di
+    decide(): in coda e' il titolo a dire quale spunta leggere
+
+Aggiungendo un testo a video servono tr() attorno e la voce in INGLESE. Chi
+se ne dimentica lo scopre da test-logica (vedi TEST).
+
+
 TEST
 ----
 
@@ -341,17 +376,30 @@ della 5.3.1 falliscono, ognuno sul suo difetto. Il selftest controlla anche
 che i .bat siano CRLF (vedi STRUTTURA DELLA CARTELLA): su una copia con i .bat
 in LF fallisce, uno per file, anche se la riga in LF e' una sola.
 
-Oltre alla logica, i test coprono anche i file distribuiti: che GUIDA.txt sia
-leggibile e riporti la versione corrente, che non parli di sorgenti o
-compilazione, che scp.ico abbia la firma giusta (selftest) e che Tk lo
-accetti (test-gui). Se GUIDA.txt non si legge, test-gui si ferma subito invece
-di restare appeso al dialogo che _show_guida aprirebbe: provando una copia
-del sorgente in un'altra cartella, guida e icona vanno copiate accanto.
+Dalla 5.3.3, per le due lingue: test-logica legge il sorgente (ast) e
+controlla che ogni tr() abbia la sua voce in INGLESE con gli stessi
+segnaposto, che non restino voci orfane, che titoli e testi delle finestre di
+dialogo passino tutti da tr() e che fuori da tr() non resti testo italiano.
+Quest'ultimo lo riconosce da parole come "il", "di", "non": e' un'euristica,
+e le etichette di una parola sola le prende test-gui, che costruisce la
+finestra in inglese e controlla che ogni scritta sia una traduzione. Lo
+stesso test-gui prova la tendina della lingua (salva, avvisa, non cambia
+subito); test-logica la lingua di Windows e un impostazioni.json rotto;
+test-layout misura la finestra in tutte e due le lingue. Dieci controprove,
+ognuna un guasto diverso alle traduzioni: tutte intercettate.
 
-Il numero di versione e' scritto a mano in cinque posti. version.txt e
+Oltre alla logica, i test coprono anche i file distribuiti: che GUIDA.txt e
+GUIDE.txt siano leggibili e riportino la versione corrente, che non parlino
+di sorgenti o compilazione, che scp.ico abbia la firma giusta (selftest) e
+che Tk lo accetti (test-gui). Se la guida non si legge, test-gui si ferma
+subito invece di restare appeso al dialogo che _show_guida aprirebbe:
+provando una copia del sorgente in un'altra cartella, le due guide e
+l'icona vanno copiate accanto.
+
+Il numero di versione e' scritto a mano in sei posti. version.txt e
 __version__ li confrontano i .bat di compilazione, che si fermano se sono
-diversi; GUIDA.txt, LEGGIMI.txt e il titolo di FileTrasf-inator.bat li controlla
-il selftest. Nessuno dei cinque puo' restare indietro in silenzio.
+diversi; GUIDA.txt, GUIDE.txt, LEGGIMI.txt e il titolo di FileTrasf-inator.bat
+li controlla il selftest. Nessuno dei sei puo' restare indietro in silenzio.
 
 
 CREARE L'ESEGUIBILE
@@ -362,12 +410,12 @@ Doppio click su Crea-build.bat. Lo script:
     1. legge il numero di versione da version.txt
     2. controlla che coincida con __version__ dentro FileTrasf-inator.py e
        si ferma se i due valori sono diversi
-    3. controlla che ci siano GUIDA.txt e l'icona
+    3. controlla che ci siano le due guide e l'icona
     4. esegue i cinque test e si ferma se uno fallisce
     5. stampa le versioni di netmiko, scp, paramiko e PyInstaller, cioe'
        quelle che finiscono dentro l'eseguibile
     6. compila build\FileTrasf-inator-v<versione>.exe, includendoci dentro
-       guida e icona e lasciando fuori le librerie che il programma non usa
+       guide e icona e lasciando fuori le librerie che il programma non usa
 
 In build\ finisce solo l'eseguibile: i file di lavoro di PyInstaller vanno
 in %TEMP% e vengono rimossi a fine compilazione.
@@ -398,7 +446,10 @@ STRUTTURA DELLA CARTELLA
     FileTrasf-inator.py     programma
     version.txt             numero della versione corrente
     GUIDA.txt               guida d'uso (finisce dentro l'exe)
+    GUIDE.txt               guida d'uso in inglese (finisce dentro l'exe)
     LEGGIMI.txt             questo file (NON finisce dentro l'exe)
+    README.md               pagina del progetto su GitHub, in inglese
+    README.it.md            la stessa in italiano
     scp.ico                 icona (finisce dentro l'exe)
     FileTrasf-inator.bat    avvio dai sorgenti
     Esegui-test.bat         test
@@ -427,9 +478,9 @@ corrente. Passando alla versione successiva:
     1. copiare i file attuali in archivio_versioni\v<numero attuale>\
     2. aggiornare version.txt E la riga __version__ del sorgente: se i due
        valori non coincidono la compilazione viene annullata
-    3. aggiornare l'intestazione di GUIDA.txt e di questo file, e il titolo
-       di FileTrasf-inator.bat: li controlla il selftest, quindi dimenticarne uno
-       fa fallire i test invece di passare inosservato
+    3. aggiornare l'intestazione di GUIDA.txt, GUIDE.txt e di questo file,
+       e il titolo di FileTrasf-inator.bat: li controlla il selftest, quindi
+       dimenticarne uno fa fallire i test invece di passare inosservato
     4. solo a quel punto applicare le modifiche
 
 L'archivio contiene quindi tutte le versioni tranne quella su cui si sta

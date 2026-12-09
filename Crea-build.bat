@@ -33,13 +33,19 @@ if not exist "FileTrasf-inator.py" (
     pause
     exit /b 1
 )
-:: Questi due finiscono DENTRO l'eseguibile: la guida e' quella che il pulsante
-:: "Info" mostra a video, l'icona vale sia per l'exe sia per le finestre.
-:: Senza la guida il pulsante Info resterebbe vuoto; senza l'icona PyInstaller
-:: si fermerebbe con un errore poco chiaro.
+:: Questi tre finiscono DENTRO l'eseguibile: le guide sono quello che il pulsante
+:: "Info" mostra a video (GUIDE.txt in inglese), l'icona vale sia per l'exe sia
+:: per le finestre. Senza la guida il pulsante Info resterebbe vuoto; senza
+:: l'icona PyInstaller si fermerebbe con un errore poco chiaro.
 if not exist "GUIDA.txt" (
     echo [ERRORE] GUIDA.txt non trovato in questa cartella.
     echo          Serve: viene incluso nell'exe e mostrato dal pulsante Info.
+    pause
+    exit /b 1
+)
+if not exist "GUIDE.txt" (
+    echo [ERRORE] GUIDE.txt non trovato in questa cartella.
+    echo          Serve: e' la guida inglese, inclusa nell'exe e mostrata da Info.
     pause
     exit /b 1
 )
@@ -175,6 +181,7 @@ echo Compilazione di %NOME%.exe ...
     --specpath "%LAVORO%" ^
     --icon "%~dp0scp.ico" ^
     --add-data "%~dp0GUIDA.txt;." ^
+    --add-data "%~dp0GUIDE.txt;." ^
     --add-data "%~dp0scp.ico;." ^
     --hidden-import netmiko ^
     --hidden-import scp ^

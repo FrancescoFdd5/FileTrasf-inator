@@ -1,0 +1,419 @@
+
+FileTrasf-inator v5.3.3 - by Console di Spilamberto
+===================================================
+
+Copies files (IOS images, configurations, licenses) between the PC and
+network devices, over SCP on SSH. On a single device or on a list of devices
+in a queue, one after the other.
+
+The program is a single .exe file: it needs no installation, does not ask
+for administrator rights and leaves nothing on the PC apart from its own
+profiles and logs.
+
+
+WHAT YOU NEED
+-------------
+
+  - the device reachable over SSH from the PC (port 22)
+  - a user with enough privileges, usually privilege 15
+
+Nothing has to be prepared on the device: the program checks by itself
+whether the SCP server is enabled and, on Cisco platforms, offers to enable
+it.
+
+
+THE WINDOW
+----------
+
+Top         Credentials and parameters, valid for both tabs.
+Middle      two tabs: "Single device" and "Multi-device".
+Bottom      the Log, with what the program is doing.
+
+The divider between the tabs and the log can be dragged with the mouse to
+give more room to one or the other.
+
+
+CREDENTIALS AND PARAMETERS
+--------------------------
+
+Profile         recalls a saved set of parameters. See PROFILES.
+
+Username        SSH user on the device.
+Password        its password. It is never saved to disk.
+
+Enable PW       enable password, if different from the login one.
+                Left empty, the login password is used.
+
+Device type     what kind of device it is, that is how the program has to
+                talk to it. The "i" button next to the field explains the
+                entries of the drop-down and points to the full list.
+
+File system     where the files are on the device: flash:, bootflash:,
+                disk0:, ... The drop-down follows the chosen device type.
+                Required.
+
+SCP buffer      how many KB to send at a time. The starting value (128) is
+                fine almost always; the "i" button next to the field
+                explains when and why to change it, and how to speed up
+                transfers by tuning the switch.
+
+Timeout         seconds to wait before declaring the connection failed.
+                30 to start with.
+
+
+A SINGLE DEVICE - "Single device" tab
+-------------------------------------
+
+1. Type the Host (DNS name or IP address) and press "Test connection".
+
+   The test opens the SSH session, enters enable mode, checks that the SCP
+   server is enabled and, on Cisco IOS and IOS-XE, that AAA authorization
+   is there. If the SCP server or AAA authorization is missing, the program
+   asks before touching the configuration: nothing is applied without an
+   explicit confirmation. If 'aaa new-model' is missing it asks nothing and
+   does not configure it: the log says what to type by hand. At the end it
+   lists the files on the device.
+
+2. Choose Upload or Download.
+
+   Upload      "Local file" is the file on the PC; "Remote name" is what it
+               will be called on the device (empty = same name).
+               Before starting, the program checks the free space on the
+               file system where the file will end up, even when "Remote
+               name" points to a different one (usbflash0:image.bin). If
+               the device does not report its free space, the log says the
+               check was skipped.
+
+   Download    the list of the device's files is already there: just
+               select one ("Refresh list" reads it again). "Save to" is the
+               folder on the PC. While downloading, the file is called
+               <name>.part and takes its own name only once the download is
+               over: if something goes wrong, a file that was already there
+               with that name stays as it was.
+
+3. Press "Start". The bar shows the progress; "Cancel" stops everything,
+   even when pressed before the actual transfer has started.
+
+   Ticking "Verify the checksum" and pasting the vendor's hash in the field
+   next to it, at the end of the transfer the program checks that the file
+   is the right one: on upload it has the device compute it, on download it
+   computes it on the copy saved on the PC. See CHECKSUM VERIFICATION
+   further down.
+
+When the transfer is over the session stays open: you can run several
+transfers in a row without repeating the test. "Disconnect" closes the
+session and puts back the configuration that had been changed.
+
+
+SEVERAL DEVICES - "Multi-device" tab
+------------------------------------
+
+The same operation repeated on a list of devices, with the shared
+credentials written at the top.
+
+1. List the hosts in the box on the left, one per line, or press "Import
+   from file..." (format further down; hovering over the button shows the
+   same explanation). "Clear" empties the list.
+
+2. Tick the options on the right:
+
+   Enable the SCP server if missing
+   Apply AAA authorization if missing
+       no confirmation windows appear in the queue: these ticks ARE the
+       answer. If they are off, a device without SCP enabled is skipped
+       with an error instead of being reconfigured.
+
+   Restore the configuration after the transfer
+       removes from the device what the program added.
+
+   Carry on with the other devices on error
+       if it is off, the first error stops the queue.
+
+   Verify the checksum
+       with the vendor's hash pasted in the "Expected hash" field, every
+       file must turn out to be the right one: on upload the device
+       confirms it, on download the program checks the downloaded copy.
+       Devices with a different hash show in red in the Summary; those
+       that could not be verified, in yellow. See the section below.
+
+3. Choose Upload or Download and fill in the fields.
+
+4. Press "Start queue". "Stop" cancels the transfer in progress and skips
+   the remaining devices: in the Summary the first shows "cancelled by the
+   user", the others "queue interrupted".
+
+The Summary at the bottom shows one line per device:
+
+   OK            green: all good.
+   WARNING       yellow: the file went through, but something is left to
+                 check, written next to it. The requested checksum could
+                 not be verified, the configuration restore failed, or the
+                 device closed the session before confirming it had
+                 written the file.
+   ERROR         red: it did not succeed, with the reason next to it. If an
+                 upload stopped halfway, the detail says which incomplete
+                 file was left on the device.
+
+On download the files are saved as <host>_<filename>, so different devices
+do not overwrite each other. If the folder already holds files with those
+names (from an earlier run), the program asks before starting whether to
+overwrite them: once the queue has started nobody could answer.
+
+
+CHECKSUM VERIFICATION
+---------------------
+
+The "Verify the checksum" tick is optional and off by default. It is useful
+when you have the file's hash: vendors publish it next to the download, and
+it is the only way to know whether the transferred file really is the right
+one.
+
+The hash is pasted in the "Expected hash" field, choosing the matching
+algorithm in the drop-down next to it: md5 usually, sha512 if that is what
+the vendor gives. Paste it as it is — the program takes care of spaces,
+line breaks and capitals.
+
+On upload, once the transfer is over, the device is sent
+
+    verify /md5 flash:image.bin <pasted hash>
+
+and the device answers whether the file it holds really has that hash. On
+download the program computes the hash on the copy just saved on the PC:
+that is the one that will be used, and it is the one that matters.
+
+The result ends up on the status line: "Completed — md5 checksum OK", or in
+red "Transferred, but the checksum does NOT match". If the verification
+could not be done, or the device's reply cannot be understood, the line
+starts with ⚠ and the taskbar button turns yellow: the file went through,
+but nobody confirmed that it is the right one.
+
+It matters because SCP reports transport errors, but not the rest: a file
+truncated by a full flash, badly written, or simply wrong from the start
+reaches the end of the transfer without anyone complaining, and the problem
+shows up at the reload.
+
+Tick, algorithm and hash are the same in both tabs: the file to upload is
+one, and so is the hash next to it, whether it goes to one device or to
+twenty.
+
+With the tick on and the field empty — or holding something that is not a
+hash — the program says so and does not start. Better to find out right
+away than after ten minutes of upload.
+
+On upload it works on Cisco IOS, IOS-XE, NX-OS, ASA and Linux. On the other
+platforms the tick cannot be used for an upload: the program says so before
+starting, and the checksum has to be checked by hand once the transfer is
+over. On download it works everywhere, because the program does the
+computing. Every device understands md5; sha512 needs recent IOS-XE images,
+and where it is missing the device answers "Invalid input": in that case the
+program reports it and declares the verification failed, instead of passing
+off as checked a file it did not check.
+
+If the hash does not match, the file is NOT the right one and must be
+transferred again: the log shows the expected hash and the one found, and in
+a queue the device shows in red in the Summary.
+
+The verification takes time, because the device has to read the whole file
+again: on an image of a few hundred MB it can take minutes, during which the
+program waits for the answer.
+
+
+PROGRESS ON THE ICON
+--------------------
+
+While a transfer is running, Windows also draws the progress on the
+program's icon in the taskbar. You can therefore minimize the window and do
+something else: the button fills up as the file goes through, stays full
+when the job is done, turns yellow if it is done but something needs
+checking (an unverified checksum, a failed restore) and red if something
+did not succeed.
+
+It works in both tabs: on a single device the progress counts the bytes of
+the file, in a queue the devices already processed, including those that
+ended in error. A new "Test connection" clears the indication.
+
+
+FORMAT OF THE HOST LIST FILE
+----------------------------
+
+"Import from file..." accepts a text file, one host per line:
+
+    # Milan site
+    10.0.0.1
+    10.0.0.2
+    sw-core-01.company.local
+
+    # Rome site
+    192.168.10.5
+
+Rules:
+
+  - empty lines are ignored
+  - lines starting with # are ignored (comments)
+  - spaces at the start and end of a line are removed
+  - a repeated host is taken only once
+  - the line is read WHOLE: a file with several columns does not work,
+    "10.0.0.1,milan" would be used entirely as the host name
+  - no username and password in the file: the fields at the top apply,
+    the same for every device
+
+What is imported is added to the list already there, it does not replace
+it.
+
+
+PROFILES
+--------
+
+"Save" stores host, user, device type, file system, buffer and timeout so
+you do not have to type them every time. The name is that of the profile
+chosen in the drop-down, or the host if none is chosen; if the profile
+already exists, the program asks for confirmation before overwriting it.
+Passwords are not saved: they have to be typed again every time the program
+starts. "Delete" removes the chosen profile, after a confirmation.
+
+
+WHAT CHANGES ON THE DEVICE
+--------------------------
+
+On Cisco IOS / IOS-XE / NX-OS / ASA, and only if the operator agrees, the
+program can add the command that turns on the SCP server
+
+    ip scp server enable          (IOS / IOS-XE)
+    feature scp-server            (NX-OS)
+    ssh scopy enable              (ASA)
+
+and, only on IOS / IOS-XE, the line
+
+    aaa authorization exec default local
+
+which is the other requirement for SCP to work. 'aaa new-model' is never
+configured by the program: if it is missing, the log says what to type by
+hand.
+
+If the device refuses one of these commands (usually because the user does
+not have enough privileges), the program writes it in the log and does not
+count it as applied: nothing changed on the device, and there is nothing to
+remove.
+
+With "Restore configuration" on, on disconnect what had been added is
+removed: if a line was already there before, it stays. If the restore
+fails, the log says what is left on the device, and in a queue the device's
+line turns yellow.
+
+With that tick off nothing is removed, AAA authorization included: the
+configuration stays as the program left it, and the log lists what is left.
+It works the same way on a single device and in a queue.
+
+On the other platforms (Huawei, HP, Aruba, Juniper, Linux) the program sends
+no configuration commands: it only lists the files and transfers, taking for
+granted that SCP is already enabled. This is deliberate: sending an
+unverified command to a production device costs more than a skipped check.
+
+The program never saves the configuration: no "write memory" is run. What
+it adds lives until the device is reloaded.
+
+Closing the window with a transfer or a queue in progress, the program asks
+for confirmation; if you exit, it cancels the transfer, puts the
+configuration back and only then closes. On upload the incomplete file
+stays on the device: the log says which one.
+
+
+WHERE FILES END UP
+------------------
+
+Downloaded files go where "Save to" says.
+
+Profiles, logs and the chosen language are kept in the Windows user's
+personal folder:
+
+    %USERPROFILE%\.filetrasf-inator\
+
+The "Open log folder" button at the bottom of the window opens it directly.
+There is one log file per day (filetrasf-inator-YYYYMMDD.log), and all the
+sessions of the same day end up in the same file: that is where to look when
+a transfer did not go as it should. If the file cannot be written, the
+window says so. "Clear" empties the log on screen, not the one on file.
+
+
+LANGUAGE
+--------
+
+The program speaks Italian or English. Unless a language has been chosen by
+hand, it starts in the language of Windows: Italian if Windows is in
+Italian, English with any other language.
+
+The "Language" drop-down at the bottom of the window, next to "Info",
+changes it: "Automatic" follows the language of Windows, "Italiano" and
+"English" fix it. The choice is saved together with the profiles and takes
+effect the next time the program starts. This guide also comes in both
+languages: "Info" shows the one for the language in use.
+
+
+IF SOMETHING DOES NOT WORK
+--------------------------
+
+"Authentication failed"
+    wrong user or password, or the user is not allowed SSH access on the
+    device.
+
+"Privilege denied" during the transfer
+    AAA authorization is missing. Run the connection test again and accept
+    when the program offers to fix it. The device refuses before receiving
+    the file: nothing changes on the device, and a file with that name that
+    was already there stays as it was.
+
+The connection test times out
+    the device does not answer over SSH: check reachability, ACLs on the
+    vty and that SSH is actually enabled. Raising the Timeout only helps
+    with slow devices, not with unreachable ones.
+
+Very slow transfer
+    it is almost always the device's TCP/SSH window. The "i" button next to
+    the SCP buffer lists the commands that widen it.
+
+Not enough space
+    the program warns before starting when the device reports its free
+    space. Delete something from the flash and try again.
+
+Transfer interrupted halfway
+    on download no truncated file is left on the PC, and a file that was
+    already there with that name stays as it was. On upload, where the
+    platform allows it (Cisco IOS, IOS-XE, NX-OS, ASA, Linux), the program
+    offers to delete the incomplete file from the device; elsewhere, and in
+    a queue, the log says which file to remove by hand.
+
+"The device refused to enable the SCP server"
+    usually the user does not have the privileges for configuration
+    (privilege 15 is needed). The log shows the device's reply.
+
+"Completed without the device's final confirmation"
+    the device closed the session as soon as it received the last byte,
+    before confirming it had written it. Some models do this and the file
+    is usually fine, but only the checksum verification can make sure.
+
+"md5 checksum does NOT match" (or sha512)
+    the file on the device does not have the expected hash: it must be
+    transferred again, not used as it is. Before redoing everything it is
+    worth checking that you pasted the hash of the right file — vendor
+    pages have one for each version. If the hash is right and the problem
+    comes back, look at the free space on the flash and try a lower SCP
+    buffer.
+
+"Verification result not recognized"
+    the device did not answer the verification command as expected, usually
+    because it does not know the chosen algorithm: try again with md5. The
+    transfer still succeeded; only the confirmation is missing, and that is
+    why the line stays yellow.
+
+The transfer section stays gray
+    it turns on only after a successful connection test. Changing a
+    connection parameter means running the test again.
+
+
+NOTES
+-----
+
+  - the "Info" button at the bottom of the window shows this guide
+  - the "i" buttons next to Device type and SCP buffer open their detailed
+    explanations
+  - the program never saves passwords, neither on disk nor in the logs
