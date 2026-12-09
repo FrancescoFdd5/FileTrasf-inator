@@ -25,7 +25,7 @@ Per la lista completa dei device_type supportati:
 by Console di Spilamberto
 """
 
-__version__ = "5.3.1"
+__version__ = "5.3.2"
 
 import copy
 import ctypes
@@ -1125,7 +1125,8 @@ class DeviceSession:
             return []
 
         out = self.conn.send_command("show run | include aaa")
-        has_newmodel = "aaa new-model" in out
+        # Riga intera: con la AAA spenta IOS mostra "no aaa new-model".
+        has_newmodel = any(riga.strip() == "aaa new-model" for riga in out.splitlines())
         has_authz = "aaa authorization exec" in out
 
         if not has_newmodel:
@@ -1346,9 +1347,17 @@ class TransferWorker:
         # Upload chiuso dall'apparato prima della sua conferma finale: i byte
         # sono passati, ma che li abbia scritti non lo ha detto nessuno.
         self.senza_conferma = False
+        # L'apparato ha accettato il file: da qui in poi un upload interrotto
+        # lascia a bordo un file incompleto. Se il rifiuto arriva prima (per
+        # esempio "Privilege denied" quando manca la AAA) a bordo non e'
+        # cambiato niente, e un file con quel nome che c'era gia' e' intatto.
+        self.file_accettato = False
 
     # -- progresso --------------------------------------------------------
     def _progress(self, filename, size, sent):
+        # scp la chiama la prima volta appena l'apparato ha confermato
+        # l'intestazione del file, prima di mandare i dati.
+        self.file_accettato = True
         if self._cancelled:
             raise InterruptedError("Trasferimento annullato dall'utente")
 
@@ -2114,6 +2123,12 @@ class App:
             messagebox.showwarning("Profilo", "Indica un nome profilo (o compila il campo Host).")
             return
         profiles = load_profiles()
+        # La tendina dei profili non si scrive: caricato un profilo, Salva
+        # finisce su quello, e senza domanda lo riscriverebbe in silenzio.
+        if name in profiles and not messagebox.askyesno(
+                "Profilo", f"Il profilo '{name}' esiste gia'.\n\n"
+                           "Lo sovrascrivo con i valori attuali?"):
+            return
         profiles[name] = {
             "host": self.host.get().strip(),
             "username": self.username.get().strip(),
@@ -2225,9 +2240,14 @@ class App:
                 # Modalita' generica: verifichiamo solo che l'SSH risponda.
                 probe = paramiko.SSHClient()
                 probe.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-                probe.connect(hostname=host, username=ctx.username, password=ctx.password,
-                              timeout=ctx.timeout, allow_agent=False, look_for_keys=False)
-                probe.close()
+                try:
+                    probe.connect(hostname=host, username=ctx.username, password=ctx.password,
+                                  timeout=ctx.timeout, allow_agent=False, look_for_keys=False)
+                finally:
+                    # Anche a connessione fallita: con la password sbagliata
+                    # paramiko lascia la SSH aperta, e sugli apparati a
+                    # sessione singola occuperebbe l'unica vty.
+                    probe.close()
                 self.log("✔ SSH raggiungibile (modalita' generica, nessuna verifica CLI).", host)
             else:
                 self._open_session(ctx, initial=True)
@@ -2549,6 +2569,11 @@ class App:
             self.bridge.call(self._set_progress, 0.0, "Errore", "errore")
         finally:
             if self.worker:
+                # Rifiutato prima di accettare il file: niente di incompleto a
+                # bordo. Proporre di cancellarlo vorrebbe dire cancellare con
+                # delete /force un file con quel nome che c'era gia'.
+                if not self.worker.file_accettato:
+                    transferred_remote = None
                 self.worker.disconnect()
                 self.worker = None
             if self._closing:
@@ -2975,6 +3000,8 @@ class App:
             dettaglio = friendly_error(e)
         finally:
             if worker:
+                if not worker.file_accettato:
+                    parziale = None     # rifiutato prima del file: vedi _run_transfer
                 worker.disconnect()
             self.worker = None
             if session:
@@ -3493,6 +3520,17 @@ Usage for bootflash://sup-local
         with open(percorso, encoding="utf-8", errors="replace") as fh:
             if f"v{__version__} " not in fh.read():
                 failures.append(f"{nome_file} non riporta la versione v{__version__}")
+
+    # I .bat vanno CRLF: con il solo LF cmd a volte non trova un'etichetta
+    # (vedi LEGGIMI.txt, STRUTTURA DELLA CARTELLA), e un editor che li
+    # risalva con LF non lo fa vedere.
+    for nome_file in sorted(os.listdir(cartella_progetto)):
+        if not nome_file.lower().endswith(".bat"):
+            continue
+        with open(os.path.join(cartella_progetto, nome_file), "rb") as fh:
+            contenuto = fh.read()
+        if contenuto.count(b"\n") != contenuto.count(b"\r\n"):
+            failures.append(f"{nome_file} ha fine riga LF: va salvato CRLF")
 
     # Icona: la controlla anche PyInstaller, ma qui l'errore arriva prima.
     icona = resource_path(ICONA_NAME)

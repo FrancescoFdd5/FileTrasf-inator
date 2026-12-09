@@ -150,6 +150,20 @@ echo Compilazione di %NOME%.exe ...
 :: in %TEMP%. Con "GUIDA.txt" cercherebbe li' dentro e la build fallirebbe.
 :: L'icona serve due volte: --icon la mette sull'exe in Esplora risorse,
 :: --add-data la fa arrivare al programma, che la usa per le finestre.
+::
+:: Le --exclude-module tolgono librerie che PyInstaller imbarcherebbe senza
+:: che il programma le usi mai: circa 4 MB su 20.
+::   invoke, unittest, asyncio   paramiko importa invoke solo se c'e', per gli
+::                               ssh_config con "Match exec", e invoke si tira
+::                               dietro unittest e asyncio
+::   ssl, _ssl, _hashlib         sono loro a portare libcrypto e libssl. La
+::                               crittografia di paramiko sta in cryptography,
+::                               che OpenSSL lo ha dentro, e md5 e sha512 Python
+::                               li calcola anche senza
+::   bz2, lzma, zstd             compressione per zipfile e shutil, mai usata
+::   multiprocessing, decimal, xml   mai caricati
+:: Se un aggiornamento di netmiko o paramiko cominciasse a usarne una, l'exe
+:: si fermerebbe all'avvio con ModuleNotFoundError: va tolta da qui.
 %PY% -m PyInstaller ^
     --onefile ^
     --windowed ^
@@ -165,6 +179,13 @@ echo Compilazione di %NOME%.exe ...
     --hidden-import netmiko ^
     --hidden-import scp ^
     --hidden-import paramiko ^
+    --exclude-module invoke --exclude-module unittest --exclude-module asyncio ^
+    --exclude-module ssl --exclude-module _ssl --exclude-module _hashlib ^
+    --exclude-module bz2 --exclude-module _bz2 --exclude-module lzma --exclude-module _lzma ^
+    --exclude-module compression.zstd --exclude-module _zstd ^
+    --exclude-module multiprocessing ^
+    --exclude-module decimal --exclude-module _decimal --exclude-module _pydecimal ^
+    --exclude-module xml --exclude-module pyexpat --exclude-module xmlrpc ^
     FileTrasf-inator.py
 
 if errorlevel 1 (

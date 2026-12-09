@@ -1,0 +1,5 @@
+# I .bat escono CRLF per tutti, anche per chi clona con un'altra impostazione
+# di git o scarica lo zip da GitHub: con il solo LF cmd cerca le etichette a
+# blocchi da 512 byte e a volte non le trova, e un goto finisce in
+# "Impossibile trovare l'etichetta batch specificata".
+*.bat text eol=crlf

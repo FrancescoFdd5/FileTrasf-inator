@@ -161,6 +161,18 @@ def aaa_senza_new_model():
 check("AAA senza new-model: non tocca nulla (anti-lockout)", aaa_senza_new_model)
 
 
+def aaa_new_model_spento():
+    """Con la AAA spenta IOS mostra "no aaa new-model" nella running-config.
+    Fino alla 5.3.1 la riga passava per "aaa new-model": invece delle
+    istruzioni da dare a mano, il programma chiedeva di applicare la authz."""
+    logs.clear()
+    s = session(IOS, {"include aaa": "no aaa new-model"}, decide=True)
+    assert s.ensure_aaa() == []
+    assert s.conn.sent_config == [], s.conn.sent_config
+    assert any("aaa new-model" in l and "non configurato" in l for l in logs), logs
+check("AAA con 'no aaa new-model': non configurata, istruzioni a mano", aaa_new_model_spento)
+
+
 def aaa_new_model_senza_authz():
     s = session(IOS, {"include aaa": "aaa new-model"}, decide=True)
     applied = s.ensure_aaa()
@@ -688,7 +700,8 @@ S = {}
 def scenario(**kw):
     base = dict(libero=10 ** 9, verifica=(True, "checksum md5 OK"), errore_upload=None,
                 errore_connect=None, contenuto=b"", senza_conferma=False,
-                ripristino_ok=True, applicati=["ip scp server enable"], fermo_prima=False)
+                ripristino_ok=True, applicati=["ip scp server enable"], fermo_prima=False,
+                accettato=True)
     base.update(kw)
     base.update(worker=[], fs_listati=[], ripristini=[], sessioni=[])
     return base
@@ -724,6 +737,7 @@ class WorkerFinto:
     def __init__(self, host, username, password, *a):
         self.connesso = False
         self.senza_conferma = S["senza_conferma"]
+        self.file_accettato = False
         S["worker"].append(self)
 
     def connect(self):
@@ -732,6 +746,8 @@ class WorkerFinto:
         self.connesso = True
 
     def upload(self, src, remote):
+        # accettato=False: l'apparato rifiuta prima di ricevere il file
+        self.file_accettato = S["accettato"]
         if S["errore_upload"]:
             raise S["errore_upload"]
 
@@ -857,6 +873,18 @@ def coda_upload_fallito():
     assert "flash:/ft_coda_up.bin" in dettaglio, f"file incompleto a bordo non segnalato: {dettaglio}"
     assert S["ripristini"] == [["no ip scp server enable"]], "ripristino saltato su upload fallito"
 check("coda: upload fallito, file incompleto segnalato e ripristino fatto", coda_upload_fallito)
+
+
+def coda_upload_rifiutato():
+    """Rifiutato prima che l'apparato accetti il file ("Privilege denied"):
+    a bordo non e' cambiato niente, e il Riepilogo non deve dire di andare a
+    togliere un file incompleto che potrebbe essere quello buono."""
+    stato, dettaglio, righe = in_coda(ctx_coda(), errore_upload=OSError("Privilege denied"),
+                                      accettato=False)
+    assert stato == "ERRORE", stato
+    assert "incompleto" not in dettaglio, dettaglio
+    assert not any("incompleto" in r for r in righe), righe
+check("coda: upload rifiutato prima del file, nessun file incompleto", coda_upload_rifiutato)
 
 
 def coda_senza_conferma_finale():

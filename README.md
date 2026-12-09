@@ -264,8 +264,10 @@ tutto il file: su un'immagine da qualche centinaio di MB possono volerci minuti.
 
 ### Profili
 
-**Salva** memorizza host, utente, device type, file system, buffer e timeout
-sotto un nome. Le password non vengono salvate: vanno ridigitate a ogni avvio.
+**Salva** memorizza host, utente, device type, file system, buffer e timeout.
+Il nome e' quello del profilo scelto nella tendina, oppure l'host se non ne e'
+scelto nessuno; se il profilo esiste gia', prima di riscriverlo il programma
+chiede conferma. Le password non vengono salvate: vanno ridigitate a ogni avvio.
 **Elimina** toglie il profilo scelto, dopo una conferma.
 
 ---
@@ -377,7 +379,7 @@ apparati.
 | Messaggio o sintomo | Causa e rimedio |
 |---|---|
 | "Authentication failed" | utente o password errati, oppure l'utente non e' abilitato all'accesso SSH sull'apparato |
-| "Privilege denied" durante il trasferimento | manca la AAA authorization: rifare il test connessione e accettare quando il programma propone di sistemarla |
+| "Privilege denied" durante il trasferimento | manca la AAA authorization: rifare il test connessione e accettare quando il programma propone di sistemarla. L'apparato rifiuta prima di ricevere il file: a bordo non cambia niente, e un file con quel nome che c'era gia' resta com'era |
 | Il test connessione va in timeout | l'apparato non risponde in SSH: verificare raggiungibilita', ACL sulla vty e che SSH sia attivo. Alzare il Timeout serve solo con apparati lenti |
 | Trasferimento lentissimo | finestra TCP/SSH dell'apparato: vedi [Velocita' di trasferimento](#velocita-di-trasferimento) |
 | Spazio insufficiente | cancellare qualcosa dalla flash e riprovare |
@@ -430,7 +432,7 @@ py -3 test-scp.py
 
 | Test | Cosa controlla |
 |---|---|
-| `--selftest` | funzioni interne: lettura dei `dir` dei vari apparati, riconoscimento dei rifiuti della CLI, esito della verifica del checksum, nomi riservati di Windows, coerenza della tabella comandi, versione riportata in guida, LEGGIMI e launcher |
+| `--selftest` | funzioni interne: lettura dei `dir` dei vari apparati, riconoscimento dei rifiuti della CLI, esito della verifica del checksum, nomi riservati di Windows, coerenza della tabella comandi, versione riportata in guida, LEGGIMI e launcher, fine riga CRLF dei `.bat` |
 | `test-logica.py` | logica CLI su una sessione simulata, compresa una coda completa con worker SCP e ripristino finti; che la password non finisca mai nel log |
 | `test-gui.py` | costruzione dell'interfaccia, legami fra i widget delle due schede, flussi di trasferimento con controfigure |
 | `test-layout.py` | ridimensionamento della finestra e divisorio trascinabile |
@@ -453,7 +455,9 @@ script:
 4. esegue i cinque test e si ferma se uno fallisce
 5. installa PyInstaller 6.22.0 se manca e stampa le versioni delle librerie che
    finiscono nell'exe
-6. compila `build\FileTrasf-inator-v<versione>.exe` con dentro guida e icona
+6. compila `build\FileTrasf-inator-v<versione>.exe` con dentro guida e icona,
+   lasciando fuori le librerie che il programma non usa (circa 4 MB su 20:
+   l'elenco e il perche' sono commentati nello script)
 
 I file di lavoro di PyInstaller vanno in `%TEMP%` e vengono rimossi a fine
 compilazione. Lo script rifiuta di partire da una copia che sta dentro `build\`

@@ -1,5 +1,5 @@
 
-FileTrasf-inator v5.3.1 - by Console di Spilamberto
+FileTrasf-inator v5.3.2 - by Console di Spilamberto
 ===================================================
 
 Note di progetto: eseguire dai sorgenti, lanciare i test, compilare
@@ -180,6 +180,8 @@ motivo che non c'entra. In pratica:
   - DeviceSession.connect chiude la SSH se l'enable fallisce: chi chiama non
     riceve l'oggetto e non potrebbe farlo lui
   - restore_config chiude la SSH di ogni tentativo, riuscito o no
+  - il test connessione in modalita' generica chiude la SSH di prova anche
+    quando fallisce: con la password sbagliata paramiko la lascerebbe aperta
   - un test connessione fallito DOPO aver aperto la sessione (AAA, listing)
     la chiude e toglie quello che aveva applicato: "Disconnetti" e' spento e
     l'operatore non avrebbe modo di farlo
@@ -249,6 +251,14 @@ sua conferma finale, il worker lo tollera (vedi _tolerate_late_eof) e alza
 senza_conferma. Senza verifica del checksum quel trasferimento finisce in
 ATTENZIONE: i byte sono passati, ma che li abbia scritti non lo ha detto
 nessuno.
+
+Upload fallito: il file a bordo conta come incompleto solo se l'apparato lo
+aveva accettato. TransferWorker alza file_accettato alla prima chiamata di
+_progress, che scp fa appena l'apparato conferma l'intestazione del file,
+prima dei dati. Se il rifiuto arriva prima ("Privilege denied" con la AAA
+che manca) a bordo non e' cambiato niente: fino alla 5.3.1 il programma
+proponeva lo stesso di cancellare il "file incompleto", e un si' toglieva
+con delete /force il file buono che aveva quel nome.
 
 Download: si scarica in <nome>.part e si rinomina solo a download riuscito,
 cosi' un file con lo stesso nome che c'era gia' sopravvive a un errore. In
@@ -321,6 +331,16 @@ difetto che deve coprire. Poi, sul sorgente nuovo, diciotto controprove: lo
 stesso sorgente guastato apposta in un punto alla volta, e ogni volta almeno
 un test se ne accorge.
 
+Dalla 5.3.2: test-scp prova l'upload rifiutato dall'apparato prima del file
+(niente segnato come incompleto); test-logica la stessa cosa in coda e il
+"no aaa new-model" che IOS mostra con la AAA spenta; test-gui la domanda
+"File parziale" che non deve comparire, la conferma prima di sovrascrivere
+un profilo (su un file dei profili temporaneo, quello vero non si tocca) e
+la SSH del test generico chiusa anche a test fallito. Lanciati sul sorgente
+della 5.3.1 falliscono, ognuno sul suo difetto. Il selftest controlla anche
+che i .bat siano CRLF (vedi STRUTTURA DELLA CARTELLA): su una copia con i .bat
+in LF fallisce, uno per file, anche se la riga in LF e' una sola.
+
 Oltre alla logica, i test coprono anche i file distribuiti: che GUIDA.txt sia
 leggibile e riporti la versione corrente, che non parli di sorgenti o
 compilazione, che scp.ico abbia la firma giusta (selftest) e che Tk lo
@@ -347,10 +367,23 @@ Doppio click su Crea-build.bat. Lo script:
     5. stampa le versioni di netmiko, scp, paramiko e PyInstaller, cioe'
        quelle che finiscono dentro l'eseguibile
     6. compila build\FileTrasf-inator-v<versione>.exe, includendoci dentro
-       guida e icona
+       guida e icona e lasciando fuori le librerie che il programma non usa
 
 In build\ finisce solo l'eseguibile: i file di lavoro di PyInstaller vanno
 in %TEMP% e vengono rimossi a fine compilazione.
+
+Dalla 5.3.2 le --exclude-module tolgono dall'exe circa 4 MB su 20 di
+librerie che PyInstaller imbarcava senza che il programma le usasse: invoke
+(che paramiko importa solo se c'e') con unittest e asyncio che si tira
+dietro, ssl e _hashlib con le DLL di OpenSSL (la crittografia di paramiko
+sta in cryptography, che OpenSSL lo ha dentro, e md5 e sha512 Python li
+calcola anche senza), la compressione bz2/lzma/zstd, multiprocessing,
+decimal e xml. Prima di toglierle: i cinque test passano con quei moduli
+resi irraggiungibili, una sessione netmiko vera contro un Cisco finto e i
+trasferimenti di test-scp funzionano, e un exe di prova compilato cosi'
+supera il --selftest. Se un aggiornamento di netmiko o paramiko cominciasse
+a usarne una, l'exe si fermerebbe all'avvio con ModuleNotFoundError: va
+tolta dall'elenco in Crea-build.bat.
 
 Va lanciato dalla cartella principale. Le copie che stanno dentro
 archivio_versioni\ o build\ si rifiutano di partire: compilerebbero
@@ -375,6 +408,14 @@ STRUTTURA DELLA CARTELLA
                             Claude Code (lo legge da solo all'avvio)
     build\                  eseguibili compilati, uno per versione
     archivio_versioni\      sorgenti delle versioni precedenti
+
+I tre .bat hanno fine riga CRLF, e .gitattributes li tiene cosi' anche per
+chi li clona o li scarica da GitHub. Con il solo LF cmd cerca le etichette a
+blocchi da 512 byte e a volte non le trova: nella 5.3.1 Crea-build.bat, a
+test fallito, si fermava su "Impossibile trovare l'etichetta batch
+specificata - test_ko" invece che sul suo messaggio. Un editor che li salva
+con LF riporta il problema, ma il selftest se ne accorge: Esegui-test.bat
+fallisce e Crea-build.bat non compila.
 
 
 NUOVA VERSIONE

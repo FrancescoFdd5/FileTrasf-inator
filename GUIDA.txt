@@ -1,5 +1,5 @@
 
-FileTrasf-inator v5.3.1 - by Console di Spilamberto
+FileTrasf-inator v5.3.2 - by Console di Spilamberto
 ===================================================
 
 Copia file (immagini IOS, configurazioni, licenze) fra il PC e i dispositivi
@@ -262,9 +262,11 @@ PROFILI
 -------
 
 "Salva" memorizza host, utente, device type, file system, buffer e timeout
-sotto un nome, per non riscriverli ogni volta. Le password non vengono
-salvate: vanno ridigitate a ogni avvio del programma. "Elimina" toglie il
-profilo scelto, dopo una conferma.
+per non riscriverli ogni volta. Il nome e' quello del profilo scelto nella
+tendina, oppure l'host se non ne e' scelto nessuno; se il profilo esiste
+gia', prima di riscriverlo il programma chiede conferma. Le password non
+vengono salvate: vanno ridigitate a ogni avvio del programma. "Elimina"
+toglie il profilo scelto, dopo una conferma.
 
 
 COSA CAMBIA SULL'APPARATO
@@ -338,7 +340,9 @@ SE QUALCOSA NON FUNZIONA
 
 "Privilege denied" durante il trasferimento
     manca la AAA authorization. Rifare il test connessione e accettare
-    quando il programma propone di sistemarla.
+    quando il programma propone di sistemarla. L'apparato rifiuta prima di
+    ricevere il file: a bordo non cambia niente, e un file con quel nome
+    che c'era gia' resta com'era.
 
 Il test connessione va in timeout
     l'apparato non risponde in SSH: verificare raggiungibilita', ACL sulla

@@ -510,12 +510,14 @@ class WorkerSpia:
     def __init__(self, *a, **k):
         self.connesso = False
         self.senza_conferma = False
+        self.file_accettato = False
         WorkerSpia.creati.append(self)
 
     def connect(self):
         self.connesso = True
 
     def upload(self, src, remote):
+        self.file_accettato = True      # cade a meta' dati: a bordo resta un pezzo
         raise OSError("Connection reset by peer")
 
     def download(self, remote, local):
@@ -530,6 +532,7 @@ class WorkerSpia:
 
 class SessioneSpia:
     ultima = None
+    cancellati = []
 
     def __init__(self, *a, **k):
         self.chiusa = False
@@ -543,6 +546,10 @@ class SessioneSpia:
 
     def verifica(self, path, atteso, algo):
         return None, "esito della verifica non riconosciuto"
+
+    def delete(self, path):
+        SessioneSpia.cancellati.append(path)
+        return True
 
     def close(self):
         self.chiusa = True
@@ -628,6 +635,41 @@ def file_incompleto_sempre_segnalato():
     finally:
         os.remove(sorgente)
 check("file incompleto a bordo sempre segnalato", file_incompleto_sempre_segnalato)
+
+
+def upload_rifiutato_non_propone_di_cancellare():
+    """Upload rifiutato prima che l'apparato accetti il file ("Privilege
+    denied" con la AAA che manca): un file con quel nome che c'era gia' e'
+    intatto. Fino alla 5.3.1 il programma proponeva di cancellarlo come file
+    incompleto, e un si' cancellava l'immagine buona con delete /force."""
+    sorgente = file_temporaneo(b"x" * 100)
+    domande = []
+
+    class WorkerRespinto(WorkerSpia):
+        def upload(self, src, remote):
+            raise OSError("Privilege denied")       # file_accettato resta False
+
+    def prova():
+        ft.TransferWorker = WorkerRespinto
+        SessioneSpia.cancellati = []
+        app._ask_yn = lambda titolo, testo: domande.append(titolo) or True
+        app.session = SessioneSpia()               # CLI aperta: dopo si riapre
+        ctx = ft.Ctx(app)
+        ctx.operation, ctx.upload_file = "upload", sorgente
+        app._busy = True
+        app._run_transfer(ctx)
+
+    try:
+        righe = con_controfigure(prova)
+        assert "File parziale" not in domande, domande
+        assert not SessioneSpia.cancellati, f"cancellato a bordo: {SessioneSpia.cancellati}"
+        assert not any("file incompleto" in r for r in righe), righe
+        assert any("Privilege denied" in r for r in righe), righe
+    finally:
+        del app._ask_yn
+        os.remove(sorgente)
+check("upload rifiutato prima del file: niente da cancellare a bordo",
+      upload_rifiutato_non_propone_di_cancellare)
 
 
 def sessione_chiusa_se_il_listing_fallisce():
@@ -732,6 +774,72 @@ def coda_chiede_prima_di_sovrascrivere():
         app.batch_remote_name.set("")
         app.batch_dir.set("")
 check("coda: domanda sui file gia' presenti prima di partire", coda_chiede_prima_di_sovrascrivere)
+
+
+def profilo_non_sovrascritto_senza_chiedere():
+    """"Salva" su un profilo che esiste gia' prima chiede. Fino alla 5.3.1,
+    caricato un profilo, ogni Salva lo riscriveva in silenzio con i campi
+    correnti, host compreso. Il file dei profili e' uno temporaneo: quello
+    vero, nella cartella dell'utente, non si tocca."""
+    cartella = tempfile.mkdtemp()
+    veri = (ft.APP_DIR, ft.PROFILES_FILE, ft.messagebox.askyesno)
+    domande = []
+    try:
+        ft.APP_DIR = cartella
+        ft.PROFILES_FILE = os.path.join(cartella, "profili.json")
+        ft.messagebox.askyesno = lambda titolo, testo, **k: domande.append(testo) or False
+        app.profile_name.set("")
+        app.host.set("10.0.0.1")
+        app._save_profile()                       # profilo nuovo: niente da chiedere
+        assert not domande, domande
+        assert ft.load_profiles()["10.0.0.1"]["host"] == "10.0.0.1"
+
+        app.host.set("10.0.0.2")                  # profilo 10.0.0.1 selezionato
+        app._save_profile()
+        assert domande and "10.0.0.1" in domande[0], domande
+        assert ft.load_profiles()["10.0.0.1"]["host"] == "10.0.0.1", "sovrascritto senza consenso"
+
+        ft.messagebox.askyesno = lambda *a, **k: True
+        app._save_profile()
+        assert ft.load_profiles()["10.0.0.1"]["host"] == "10.0.0.2", "conferma data, ma non salvato"
+    finally:
+        ft.APP_DIR, ft.PROFILES_FILE, ft.messagebox.askyesno = veri
+        shutil.rmtree(cartella, ignore_errors=True)
+        app.profile_name.set("")
+        app.host.set("")
+        app._refresh_profile_list()
+check("profilo esistente: Salva chiede prima di sovrascrivere", profilo_non_sovrascritto_senza_chiedere)
+
+
+def test_generico_fallito_chiude_la_ssh():
+    """Modalita' generica, test fallito (password sbagliata): la SSH di prova
+    va chiusa. paramiko non lo fa da solo, e su un apparato a sessione singola
+    il test successivo troverebbe la vty ancora occupata."""
+    chiusi = []
+
+    class ClientSpia:
+        def set_missing_host_key_policy(self, politica):
+            pass
+
+        def connect(self, **k):
+            raise ft.paramiko.AuthenticationException("Authentication failed.")
+
+        def close(self):
+            chiusi.append(True)
+
+    vero = ft.paramiko.SSHClient
+    ft.paramiko.SSHClient = ClientSpia
+    try:
+        app.device_type.set("generic")
+        app._test_connection_thread(ft.Ctx(app))
+        svuota_bridge()
+        assert chiusi, "SSH di prova lasciata aperta dopo il test fallito"
+        assert "fallita" in app.test_status_var.get(), app.test_status_var.get()
+    finally:
+        ft.paramiko.SSHClient = vero
+        app.device_type.set("cisco_ios")
+        app._connection_tested = False
+check("test generico fallito: SSH di prova chiusa", test_generico_fallito_chiude_la_ssh)
 
 
 def filesystem_obbligatorio():

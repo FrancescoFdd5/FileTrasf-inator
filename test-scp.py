@@ -78,13 +78,16 @@ class FakeDevice:
     ma ne manda solo N byte e poi sparisce.
     """
 
-    def __init__(self, payload=b"", abrupt=False, tronca=None):
+    def __init__(self, payload=b"", abrupt=False, tronca=None, rifiuta=None):
         self.payload = payload          # contenuto servito in download
         self.received = None            # contenuto ricevuto in upload
         self.received_name = None
         self.command = None
         self.abrupt = abrupt
         self.tronca = tronca
+        # In upload: messaggio con cui rifiutare il comando scp prima di
+        # ricevere il file, come "Privilege denied" quando manca la AAA.
+        self.rifiuta = rifiuta
         self.killed = False             # strappato apposta da kill(): niente traceback
         self.transport = None
         self.client_sock = None
@@ -146,6 +149,9 @@ class FakeDevice:
         return None
 
     def _recv_file(self, channel):
+        if self.rifiuta:
+            channel.sendall(b"\x01" + self.rifiuta.encode() + b"\n")
+            return
         channel.sendall(b"\x00")                 # pronto
         header = b""
         while not header.endswith(b"\n"):
@@ -392,11 +398,42 @@ def upload_troncato_resta_errore():
         # Non basta che sollevi: non deve essere passato dalla tolleranza
         # per la chiusura tardiva, che vale solo a file completo.
         assert not any("chiuso la sessione" in r for r in righe), righe
+        assert w.file_accettato, "a bordo c'e' un file incompleto, e il worker non lo sa"
     finally:
         w.disconnect()
         device.stop()
         os.remove(src)
 check("upload troncato: resta un errore", upload_troncato_resta_errore)
+
+
+def upload_rifiutato_prima_del_file():
+    """L'apparato rifiuta il comando scp prima di ricevere il file, come fa
+    IOS con "Privilege denied" quando manca la AAA. A bordo non e' stato
+    scritto niente: un file con quel nome che c'era gia' e' intatto, e il
+    worker non deve dire il contrario. Fino alla 5.3.1 il programma proponeva
+    di cancellarlo come "file incompleto"."""
+    src = os.path.join(tempfile.gettempdir(), "ft_e2e_rifiuto.bin")
+    with open(src, "wb") as fh:
+        fh.write(b"r" * 1024)
+
+    device = FakeDevice(rifiuta="Privilege denied")
+    w = worker_for()
+    connect_to(w, device)
+    remote, _ = ft.resolve_remote_path("img.bin", "flash:/")
+    try:
+        w.upload(src, remote)
+        raise AssertionError("un upload rifiutato non deve passare per riuscito")
+    except AssertionError:
+        raise
+    except Exception as e:
+        assert "Privilege denied" in str(e), repr(e)
+        assert not w.file_accettato, "rifiutato prima del file, ma segnato come accettato"
+    finally:
+        w.disconnect()
+        device.thread.join(20)
+        device.stop()
+        os.remove(src)
+check("upload rifiutato prima del file: a bordo non e' cambiato niente", upload_rifiutato_prima_del_file)
 
 
 def download_chiusura_brusca():
